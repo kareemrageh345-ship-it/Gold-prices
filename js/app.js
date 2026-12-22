@@ -48,6 +48,10 @@
   ND.backup.init();
   ND.alerts.init();
   ND.share.init();
+  ND.qr.init();
+  ND.spread.init();
+  ND.goal.init();
+  ND.news.init();
   ND.banks.render();
   ND.tick.start();
 })();

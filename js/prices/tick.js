@@ -26,6 +26,8 @@ ND.tick = {
       if (ND.vault) ND.vault.render();
       if (ND.calc) ND.calc.render();
       if (ND.fair) ND.fair.render();
+      if (ND.spread) ND.spread.render();
+      if (ND.goal) ND.goal.render();
     } finally { this.busy = false; }
   },
   // بيانات أبطأ: معادن أخرى وتاريخ وسعر صاغة — كل كام دقيقة
@@ -44,6 +46,7 @@ ND.tick = {
     ND.render.home(); ND.render.egyptQuote();
     ND.chart.history(); ND.heat.render(); ND.heat.highLow();
     ND.banks.render();
+    if (ND.spread) ND.spread.render();
   },
   start() {
     this.once(); this.slow();

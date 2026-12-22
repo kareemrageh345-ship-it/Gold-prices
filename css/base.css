@@ -1,31 +1,70 @@
-/* الأساس: الألوان والخطوط وإعادة الضبط */
+/* الأساس: الألوان والخطوط وإعادة الضبط — ليلي ونهاري بمتغيرات واحدة */
 :root{
   --bg:#06231c; --bg2:#0a3328; --card:rgba(255,255,255,.06);
   --gold:#d4af37; --gold2:#f3d27a; --text:#f7f2df; --muted:#b9c9bf;
   --green:#2ecc71; --red:#e74c3c; --border:rgba(212,175,55,.35);
-  --radius:18px;
+  --field:rgba(0,0,0,.25); --glow:#14532d; --radius:18px;
+}
+/* الوضع النهاري: نفس الهوية الزمردي والدهبي على خلفية فاتحة دافئة */
+:root[data-theme="light"]{
+  --bg:#f7f1de; --bg2:#efe4c8; --card:rgba(255,255,255,.72);
+  --gold:#9a7b1e; --gold2:#b8912a; --text:#17352b; --muted:#5c6f63;
+  --green:#178a4c; --red:#c0392b; --border:rgba(154,123,30,.45);
+  --field:rgba(255,255,255,.85); --glow:#d9e8c9;
 }
 *{box-sizing:border-box}
 html{scroll-behavior:smooth}
 body{
   margin:0; color:var(--text); font-family:"Segoe UI",Tahoma,Arial,sans-serif;
-  background:radial-gradient(900px 500px at 80% -10%,#14532d 0,transparent 60%),
+  background:radial-gradient(900px 500px at 80% -10%,var(--glow) 0,transparent 60%),
              linear-gradient(180deg,var(--bg2),var(--bg));
   min-height:100vh; padding-bottom:96px;
+  transition:background .3s,color .3s;
 }
 h1,h2,h3{margin:.2em 0 .6em}
 button,input,select{font:inherit}
 input,select{
   width:100%; margin-top:6px; padding:11px 12px; border-radius:12px;
-  border:1px solid var(--border); background:rgba(0,0,0,.25); color:var(--text);
+  border:1px solid var(--border); background:var(--field); color:var(--text);
 }
 label{display:block; margin:12px 0; color:var(--muted)}
 canvas{width:100%; display:block}
+a{color:var(--gold2)}
 .gold-text{
   background:linear-gradient(100deg,#9a7b1e,var(--gold2) 40%,#fff2b8 55%,var(--gold) 75%);
   background-size:200% 100%; -webkit-background-clip:text; background-clip:text; color:transparent;
+}
+:root[data-theme="light"] .gold-text{
+  background:linear-gradient(100deg,#7a5f14,#b8912a 40%,#8a6d1a 60%,#9a7b1e 80%);
+  -webkit-background-clip:text; background-clip:text;
 }
 .label{color:var(--muted); margin:8px 0 2px}
 .hint{color:var(--muted)}
 .source-note{color:var(--muted); font-size:.82rem; margin:8px 0 0}
 .up{color:var(--green)} .down{color:var(--red)}
+/* أخبار الذهب: عنوان ومصدر ووقت، والضغط بيفتح الخبر الأصلي */
+.news-item{display:block; padding:11px 2px; border-bottom:1px solid var(--border);
+  color:var(--text); text-decoration:none}
+.news-item:last-child{border-bottom:0}
+.news-item b{display:block; line-height:1.55}
+.news-item small{color:var(--muted)}
+/* شريط تقدم هدف الادخار */
+.goal-progress{height:14px; background:var(--field); border:1px solid var(--border);
+  border-radius:999px; overflow:hidden; margin:12px 0}
+#goalBar{height:100%; width:0; border-radius:999px;
+  background:linear-gradient(90deg,var(--gold),var(--gold2)); transition:width .6s}
+/* بطاقة QR الرابط العام */
+#qrCanvas{display:none; width:min(320px,100%); height:auto; margin:12px auto;
+  border-radius:16px; border:1px solid var(--border)}
+/* تعديلات النهاري للمكونات اللي كانت غامقة ثابتة */
+:root[data-theme="light"] .app-header{background:rgba(247,241,222,.85)}
+:root[data-theme="light"] .bottom-nav{background:rgba(247,241,222,.92)}
+:root[data-theme="light"] .nav-btn.active{background:linear-gradient(135deg,#14532d,#0a3328); color:#f3d27a}
+:root[data-theme="light"] .chip,
+:root[data-theme="light"] .btn{background:rgba(255,255,255,.8)}
+:root[data-theme="light"] .chip.active,
+:root[data-theme="light"] .btn.gold{background:linear-gradient(135deg,#f3d27a,#d4af37); color:#231a00}
+:root[data-theme="light"] .tile{background:linear-gradient(160deg,rgba(212,175,55,.22),rgba(255,255,255,.7))}
+:root[data-theme="light"] .heat div{background:rgba(0,0,0,.06)}
+:root[data-theme="light"] #toast{background:#fffdf4}
+:root[data-theme="light"] .ticker{color:#8a6d1a}

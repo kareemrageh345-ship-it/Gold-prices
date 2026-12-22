@@ -9,6 +9,18 @@
 <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
 <link rel="icon" type="image/svg+xml" href="icons/icon.svg">
 <link rel="apple-touch-icon" sizes="512x512" href="icons/icon-512.png">
+<script>
+// المظهر وحجم الخط المحفوظين على الجهاز، بيتطبقوا قبل أول رسم
+try {
+  var t = JSON.parse(localStorage.getItem("nabd_theme") || '"auto"');
+  var dark = t === "dark" || (t === "auto" &&
+    window.matchMedia("(prefers-color-scheme: dark)").matches);
+  document.documentElement.dataset.theme = dark ? "dark" : "light";
+  var f = JSON.parse(localStorage.getItem("nabd_fontSize") || '"normal"');
+  document.documentElement.style.fontSize =
+    { normal: "16px", large: "18px", xlarge: "20px" }[f] || "16px";
+} catch (e) { document.documentElement.dataset.theme = "dark"; }
+</script>
 <link rel="stylesheet" href="css/base.css">
 <link rel="stylesheet" href="css/layout.css">
 <link rel="stylesheet" href="css/components.css">
@@ -74,6 +86,12 @@
     <p class="source-note" id="fxNote">سعر الدولار: —</p>
   </div>
 
+  <div class="card">
+    <h2>الشراء والبيع وفرق الصاغة</h2>
+    <div id="spreadRows" class="rows"></div>
+    <p class="source-note" id="spreadNote">تقديري للاسترشاد وبيتحرك مع السعر اللحظي.</p>
+  </div>
+
   <div class="ticker-wrap" aria-hidden="true"><div id="ticker" class="ticker"></div></div>
 
   <div class="card">
@@ -120,6 +138,15 @@
     <div id="gulfPrices" class="rows"></div>
     <p class="source-note" id="gulfSource">محسوبة من الأونصة وأسعار صرف حقيقية (open.er-api.com) — مش سعر محل.</p>
   </div>
+
+  <div class="card">
+    <div class="card-head">
+      <h2>أخبار الذهب</h2>
+      <button id="newsRefreshBtn" class="btn">تحديث</button>
+    </div>
+    <div id="newsList"><p class="hint">جاري جلب الأخبار…</p></div>
+    <p class="source-note" id="newsSource">المصدر: RSS أخبار جوجل بالعربي عن «سعر الذهب».</p>
+  </div>
 </section>
 
 <!-- ============ الحاسبة والفحص ============ -->
@@ -152,6 +179,19 @@
     <div id="vaultSummary" class="rows"></div>
     <div class="nisab"><div id="nisabBar"></div></div>
     <p class="source-note" id="nisabNote">نصاب الزكاة: 85 جرام ذهب عيار 24، والزكاة 2.5%.</p>
+  </div>
+  <div class="card">
+    <h2>هدف ادخار بالجرام</h2>
+    <label>هدفك (جرام)<input id="goalTarget" type="number" inputmode="decimal" min="0" step="1"></label>
+    <label>العيار
+      <select id="goalKarat"><option>18</option><option selected>21</option><option>24</option></select>
+    </label>
+    <label>معاك دلوقتي (جرام)<input id="goalSaved" type="number" inputmode="decimal" min="0" step="0.01"></label>
+    <label>عايز توصل في (شهر)<input id="goalMonths" type="number" inputmode="numeric" min="1" step="1"></label>
+    <button id="goalFromVaultBtn" class="btn">احسب اللي معايا من خزنتي</button>
+    <div class="goal-progress"><div id="goalBar"></div></div>
+    <div id="goalResult" class="rows result"></div>
+    <p class="source-note">الخطة محفوظة على جهازك، والتكلفة الشهرية بسعر النهاردة وبتتغير مع السوق.</p>
   </div>
   <div class="card">
     <h3>إضافة قطعة</h3>
@@ -226,8 +266,35 @@
     <label><span data-i18n="language">اللغة</span>
       <select id="langSelect"><option value="ar">العربية</option><option value="en">English</option></select>
     </label>
+    <label>المظهر
+      <select id="themeSelect">
+        <option value="auto">حسب الجهاز</option>
+        <option value="dark">ليلي</option>
+        <option value="light">نهاري</option>
+      </select>
+    </label>
+    <label>حجم الخط
+      <select id="fontSelect">
+        <option value="normal">عادي</option>
+        <option value="large">كبير</option>
+        <option value="xlarge">كبير جدًا</option>
+      </select>
+    </label>
     <label class="switch-row"><span>صوت التنبيه</span><input id="soundToggle" type="checkbox" checked><i class="switch"></i></label>
     <label class="switch-row"><span>الاهتزاز</span><input id="vibrateToggle" type="checkbox" checked><i class="switch"></i></label>
+  </div>
+  <div class="card">
+    <h2>الرابط العام وQR</h2>
+    <label>رابط التطبيق العام
+      <input id="publicUrl" type="url" inputmode="url" dir="ltr"
+             placeholder="https://…">
+    </label>
+    <canvas id="qrCanvas" aria-label="كود QR للرابط العام"></canvas>
+    <div class="btn-row">
+      <button id="qrDownloadBtn" class="btn gold">تنزيل صورة QR</button>
+      <button id="qrCopyBtn" class="btn">نسخ الرابط</button>
+    </div>
+    <p class="source-note" id="qrNote">الصق الرابط العام مرة واحدة وهيظهر QR فورًا ويتحفظ على جهازك.</p>
   </div>
   <div class="card">
     <h2>الخصوصية</h2>
@@ -269,7 +336,11 @@
 <script src="js/vault/backup.js"></script>
 <script src="js/alerts/alerts.js"></script>
 <script src="js/banks/banks.js"></script>
+<script src="js/spread/spread.js"></script>
+<script src="js/goal/goal.js"></script>
+<script src="js/news/news.js"></script>
 <script src="js/share/share.js"></script>
+<script src="js/share/qr.js"></script>
 <script src="js/settings/settings.js"></script>
 <script src="js/app.js"></script>
 </body>

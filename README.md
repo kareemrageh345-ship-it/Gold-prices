@@ -3,7 +3,9 @@
 تطبيق ويب لمتابعة سعر الذهب: الأونصة عالميًا لحظيًا، وجرام 21 في مصر
 (سعر الصاغة المنشور بمصدره ووقته، مفرّق بوضوح عن المحسوب لحظيًا من الأونصة)،
 وأسعار الخليج، وحاسبة مصنعية ودمغة، وفحص سعر عادل، و«خزنتي» مع زكاة الذهب،
-وتنبيهات أسعار، وأسعار دولار البنوك المصرية.
+وتنبيهات أسعار، وأسعار دولار البنوك المصرية، وأخبار الذهب، وسعر الشراء
+والبيع وفرق الصاغة، وهدف ادخار بالجرام، ووضع ليلي/نهاري وأحجام خط،
+وبطاقة رابط عام مع QR للمشاركة.
 
 الهوية: زمردي غامق ودهبي، شعار قلب دهبي فيه خط نبض، نقطة LIVE حمرا نابضة
 وOFFLINE لما النت يقطع. عربي RTL وإنجليزي. من غير حسابات ولا إعلانات ولا تتبع،
@@ -48,7 +50,11 @@ js/
   alerts/alerts.js          تنبيهات الأسعار والحركة الكبيرة
   banks/banks.js            أسعار دولار البنوك المصرية
   share/share.js            مشاركة السعر كصورة أو نسخ الملخص
-  settings/settings.js      اللغة والصوت والاهتزاز
+  news/news.js              أخبار الذهب من RSS أخبار جوجل بمصدرها ووقتها
+  spread/spread.js          سعر الشراء والبيع وفرق الصاغة التقديري
+  goal/goal.js              هدف ادخار بالجرام وخطة شهرية وشريط تقدم
+  share/qr.js               مولّد QR مكتوب في المشروع وبطاقة الرابط العام
+  settings/settings.js      اللغة والمظهر وحجم الخط والصوت والاهتزاز
 icons/
   icon-512.png / icon-192.png   أيقونة التطبيق (قلب دهبي وخط نبض)
   icon.svg                      نسخة SVG نصية من الأيقونة
@@ -64,6 +70,7 @@ assets/                         الأيقونة الأصلية المولّدة
 | سعر صاغة مصر المنشور وأسعار البنوك | مصادر مصرية منشورة (egy.gold) بمصدرها ووقتها |
 | أسعار صرف الخليج والجنيه | open.er-api.com |
 | إغلاقات الأونصة التاريخية | stooq.com |
+| أخبار الذهب | RSS أخبار جوجل بالعربي عن «سعر الذهب» (عبر وسيط عام allorigins لأن المتصفح بيمنع الجلب المباشر) |
 
 كل رقم معروض بمصدره، والمحسوب لحظيًا مفرّق بوضوح عن المنشور.
 
@@ -79,6 +86,12 @@ assets/                         الأيقونة الأصلية المولّدة
 - التنبيهات بتشتغل بصوت واهتزاز طول ما الصفحة مفتوحة، مش إشعارات والتطبيق مقفول.
 - الأسعار للاسترشاد، وسعر المحل النهائي بيختلف حسب المصنعية والدمغة وسياسة كل محل.
 - زكاة الذهب محسوبة على نصاب 85 جرام عيار 24 بنسبة 2.5%، والحساب تقريبي.
+- فرق الصاغة في بطاقة الشراء والبيع تقديري 1% من سعر الجرام للاسترشاد،
+  وكل محل له سياسته وسعر شرائه النهائي.
+- أخبار الذهب عناوين من RSS أخبار جوجل وروابطها الأصلية؛ لو الوسيط أو
+  المصدر فشل، الواجهة بتقول «غير متاحة حاليًا» بدل اختراع عناوين.
+- مولّد QR مكتوب في المشروع نفسه من غير مكتبة خارجية، وبيدعم روابط
+  لحد 213 بايت (إصدارات QR من 1 ل10، تصحيح خطأ M).
 
 ## الخصوصية والحقوق
 
@@ -92,7 +105,10 @@ assets/                         الأيقونة الأصلية المولّدة
 A web app tracking the global gold ounce live, Egypt's published 21-karat
 gram price (with source and time, clearly separated from the live computed
 gram), Gulf gram prices, a making-charge calculator, a fair-price checker,
-a personal gold vault with zakat, price alerts, and Egyptian bank USD rates.
+a personal gold vault with zakat, price alerts, Egyptian bank USD rates,
+gold news headlines, buy/sell spread estimates, a gram savings goal,
+dark/light themes with font sizes, and a public-link QR card
+(QR encoder written in-project, no external library).
 Dark emerald and gold identity, Arabic RTL and English, no accounts, no ads,
 no tracking; user data stays on the device.
 
