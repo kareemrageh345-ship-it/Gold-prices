@@ -1,0 +1,31 @@
+/* الأساس: الألوان والخطوط وإعادة الضبط */
+:root{
+  --bg:#06231c; --bg2:#0a3328; --card:rgba(255,255,255,.06);
+  --gold:#d4af37; --gold2:#f3d27a; --text:#f7f2df; --muted:#b9c9bf;
+  --green:#2ecc71; --red:#e74c3c; --border:rgba(212,175,55,.35);
+  --radius:18px;
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{
+  margin:0; color:var(--text); font-family:"Segoe UI",Tahoma,Arial,sans-serif;
+  background:radial-gradient(900px 500px at 80% -10%,#14532d 0,transparent 60%),
+             linear-gradient(180deg,var(--bg2),var(--bg));
+  min-height:100vh; padding-bottom:96px;
+}
+h1,h2,h3{margin:.2em 0 .6em}
+button,input,select{font:inherit}
+input,select{
+  width:100%; margin-top:6px; padding:11px 12px; border-radius:12px;
+  border:1px solid var(--border); background:rgba(0,0,0,.25); color:var(--text);
+}
+label{display:block; margin:12px 0; color:var(--muted)}
+canvas{width:100%; display:block}
+.gold-text{
+  background:linear-gradient(100deg,#9a7b1e,var(--gold2) 40%,#fff2b8 55%,var(--gold) 75%);
+  background-size:200% 100%; -webkit-background-clip:text; background-clip:text; color:transparent;
+}
+.label{color:var(--muted); margin:8px 0 2px}
+.hint{color:var(--muted)}
+.source-note{color:var(--muted); font-size:.82rem; margin:8px 0 0}
+.up{color:var(--green)} .down{color:var(--red)}
