@@ -2,3 +2,7 @@
 .DS_Store
 Thumbs.db
 *.log
+android-app/keystore/
+android-app/build/
+android-app/app/src/main/assets/web/
+*.apk

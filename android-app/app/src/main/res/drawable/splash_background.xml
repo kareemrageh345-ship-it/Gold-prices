@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- وجه فتح واحد على هوية التطبيق: زمردي غامق والأيقونة الزجاجية في المنتصف -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:drawable="@color/emerald_dark" />
+    <item
+        android:width="192dp"
+        android:height="192dp"
+        android:gravity="center">
+        <bitmap android:src="@drawable/splash_icon" android:gravity="fill" />
+    </item>
+</layer-list>
