@@ -6,6 +6,14 @@ package com.nabdaldahab.app;
 // والروابط الخارجية (الأخبار والمصادر) بتفتح في متصفح الجهاز.
 
 import android.app.Activity;
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.hardware.biometrics.BiometricManager;
+import android.hardware.biometrics.BiometricPrompt;
+import android.os.CancellationSignal;
+import android.security.keystore.KeyGenParameterSpec;
+import android.security.keystore.KeyProperties;
+import android.view.WindowManager;
 import android.content.ContentValues;
 import android.content.Intent;
 import android.net.Uri;
@@ -30,8 +38,15 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+import java.security.KeyStore;
 import java.util.HashMap;
 import java.util.Map;
+
+import javax.crypto.Cipher;
+import javax.crypto.KeyGenerator;
+import javax.crypto.SecretKey;
+import javax.crypto.spec.GCMParameterSpec;
 
 public class MainActivity extends Activity {
 
@@ -68,6 +83,7 @@ public class MainActivity extends Activity {
         webView.setWebViewClient(new Client());
         webView.setWebChromeClient(new Chrome());
         webView.addJavascriptInterface(new DownloadBridge(), "NabdDownload");
+        webView.addJavascriptInterface(new SecureBridge(), "NabdSecure");
         webView.setDownloadListener(new android.webkit.DownloadListener() {
             @Override
             public void onDownloadStart(String url, String userAgent,
@@ -102,6 +118,14 @@ public class MainActivity extends Activity {
             } catch (IOException e) {
                 return new WebResourceResponse(
                         "text/plain", "UTF-8", 404, "Not Found", null, null);
+            }
+        }
+
+        @Override
+        public void onPageFinished(WebView view, String url) {
+            super.onPageFinished(view, url);
+            if (url != null && url.startsWith("https://" + ASSET_HOST)) {
+                view.evaluateJavascript(SECURE_SCRIPT, null);
             }
         }
 
@@ -228,6 +252,184 @@ public class MainActivity extends Activity {
             }
         });
     }
+
+    // جسر الأمان: منع لقطة الشاشة/التسجيل داخل الخزنة (FLAG_SECURE)
+    // وبصمة الفون لفتح قفل الخزنة. الرمز نفسه ما بيتحفظش صريح أبدًا:
+    // بيتحفظ مشفرًا بمفتاح Android Keystore ما يشتغلش غير بعد بصمة ناجحة،
+    // والرمز اليدوي يفضل بديلًا دائمًا في الواجهة.
+    private static final String KEY_ALIAS = "nabd_vault_pin";
+    private static final String PREFS = "nabd_secure";
+
+    private class SecureBridge {
+        @JavascriptInterface
+        public void setSecure(final boolean on) {
+            runOnUiThread(new Runnable() {
+                @Override public void run() {
+                    if (on) {
+                        getWindow().addFlags(
+                                WindowManager.LayoutParams.FLAG_SECURE);
+                    } else {
+                        getWindow().clearFlags(
+                                WindowManager.LayoutParams.FLAG_SECURE);
+                    }
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public boolean hasBiometric() {
+            if (Build.VERSION.SDK_INT < 28) return false;
+            SharedPreferences sp =
+                    getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+            if (!sp.contains("pin_cipher")) return false;
+            BiometricManager bm = (BiometricManager)
+                    getSystemService(Context.BIOMETRIC_SERVICE);
+            return bm != null && bm.canAuthenticate()
+                    == BiometricManager.BIOMETRIC_SUCCESS;
+        }
+
+        // حفظ الرمز مشفرًا بعد فتح/تفعيل ناجح في الواجهة
+        @JavascriptInterface
+        public void enroll(String pin) {
+            if (Build.VERSION.SDK_INT < 28 || pin == null
+                    || pin.length() < 8) return;
+            try {
+                KeyStore ks = KeyStore.getInstance("AndroidKeyStore");
+                ks.load(null);
+                if (!ks.containsAlias(KEY_ALIAS)) {
+                    KeyGenerator kg = KeyGenerator.getInstance(
+                            KeyProperties.KEY_ALGORITHM_AES,
+                            "AndroidKeyStore");
+                    kg.init(new KeyGenParameterSpec.Builder(KEY_ALIAS,
+                            KeyProperties.PURPOSE_ENCRYPT
+                                    | KeyProperties.PURPOSE_DECRYPT)
+                            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                            .setEncryptionPaddings(
+                                    KeyProperties.ENCRYPTION_PADDING_NONE)
+                            .setUserAuthenticationRequired(true)
+                            .setInvalidatedByBiometricEnrollment(true)
+                            .build());
+                    kg.generateKey();
+                }
+                SecretKey key = (SecretKey) ks.getKey(KEY_ALIAS, null);
+                Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+                cipher.init(Cipher.ENCRYPT_MODE, key);
+                byte[] iv = cipher.getIV();
+                byte[] ct = cipher.doFinal(
+                        pin.getBytes(StandardCharsets.UTF_8));
+                getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                        .putString("pin_iv",
+                                Base64.encodeToString(iv, Base64.NO_WRAP))
+                        .putString("pin_cipher",
+                                Base64.encodeToString(ct, Base64.NO_WRAP))
+                        .apply();
+            } catch (Exception ignored) { }
+        }
+
+        @JavascriptInterface
+        public void biometricUnlock() {
+            if (Build.VERSION.SDK_INT < 28) return;
+            runOnUiThread(new Runnable() {
+                @Override public void run() { promptBiometric(); }
+            });
+        }
+    }
+
+    private void promptBiometric() {
+        try {
+            SharedPreferences sp =
+                    getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+            String ivB64 = sp.getString("pin_iv", null);
+            String ctB64 = sp.getString("pin_cipher", null);
+            if (ivB64 == null || ctB64 == null) return;
+            final byte[] ct = Base64.decode(ctB64, Base64.NO_WRAP);
+            KeyStore ks = KeyStore.getInstance("AndroidKeyStore");
+            ks.load(null);
+            SecretKey key = (SecretKey) ks.getKey(KEY_ALIAS, null);
+            Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+            cipher.init(Cipher.DECRYPT_MODE, key, new GCMParameterSpec(
+                    128, Base64.decode(ivB64, Base64.NO_WRAP)));
+            BiometricPrompt prompt = new BiometricPrompt.Builder(this)
+                    .setTitle("نبض الدهب")
+                    .setSubtitle("افتح خزنتك ببصمتك")
+                    .setNegativeButton("استخدم الرمز",
+                            getMainExecutor(),
+                            new android.content.DialogInterface
+                                    .OnClickListener() {
+                                @Override public void onClick(
+                                        android.content.DialogInterface d,
+                                        int which) { }
+                            })
+                    .build();
+            prompt.authenticate(
+                    new BiometricPrompt.CryptoObject(cipher),
+                    new CancellationSignal(), getMainExecutor(),
+                    new BiometricPrompt.AuthenticationCallback() {
+                        @Override
+                        public void onAuthenticationSucceeded(
+                                BiometricPrompt.AuthenticationResult result) {
+                            try {
+                                Cipher c = result.getCryptoObject()
+                                        .getCipher();
+                                String pin = new String(c.doFinal(ct),
+                                        StandardCharsets.UTF_8);
+                                String js = "window.__nabdFillPin && "
+                                        + "window.__nabdFillPin("
+                                        + org.json.JSONObject.quote(pin)
+                                        + ");";
+                                webView.evaluateJavascript(js, null);
+                            } catch (Exception ignored) { }
+                        }
+                    });
+        } catch (Exception ignored) {
+            // بصمة جديدة أو مفتاح باطل: الرمز اليدوي يفضل شغال
+            getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                    .edit().clear().apply();
+        }
+    }
+
+    // سكربت صغير يربط الواجهة بجسر الأمان من غير ما يغير شكلها:
+    // الخزنة ظاهرة أو مقفولة = FLAG_SECURE، شاشة القفل = عرض البصمة،
+    // وفتح/تفعيل ناجح بالرمز = حفظه مشفرًا للبصمة بعد كده.
+    private static final String SECURE_SCRIPT =
+            "(function(){if(window.__nabdSecure)return;"
+            + "window.__nabdSecure=1;var lastSecure=null,asked=false,"
+            + "pending=null;"
+            + "function txt(){return document.body?document.body.innerText:''}"
+            + "function locked(){var t=txt();"
+            + "return t.indexOf('الخزنة مقفولة')>=0"
+            + "||t.indexOf('Vault locked')>=0}"
+            + "function inVault(){var t=txt();return locked()"
+            + "||t.indexOf('القيمة الحالية بسعر السوق')>=0"
+            + "||t.indexOf('Current value at market price')>=0}"
+            + "window.__nabdFillPin=function(pin){"
+            + "var inp=document.querySelector('input[type=password]');"
+            + "if(!inp)return;"
+            + "var setter=Object.getOwnPropertyDescriptor("
+            + "window.HTMLInputElement.prototype,'value').set;"
+            + "setter.call(inp,pin);"
+            + "inp.dispatchEvent(new Event('input',{bubbles:true}));"
+            + "inp.dispatchEvent(new Event('change',{bubbles:true}));"
+            + "var btns=document.querySelectorAll('button');"
+            + "for(var i=0;i<btns.length;i++){var b=btns[i].innerText||'';"
+            + "if(b.indexOf('افتح')>=0||b.indexOf('Unlock')>=0){"
+            + "btns[i].click();break}}};"
+            + "document.addEventListener('click',function(){"
+            + "var inp=document.querySelector('input[type=password]');"
+            + "if(inp&&inp.value&&inp.value.length>=8){pending=inp.value;"
+            + "setTimeout(function(){var t=txt();"
+            + "if(pending&&(!locked()"
+            + "||t.indexOf('اتفعّل قفل الخزنة')>=0)){"
+            + "try{NabdSecure.enroll(pending)}catch(e){}"
+            + "pending=null}},1600)}},true);"
+            + "setInterval(function(){var v=inVault();"
+            + "if(v!==lastSecure){lastSecure=v;"
+            + "try{NabdSecure.setSecure(v)}catch(e){}}"
+            + "if(locked()){if(!asked){asked=true;"
+            + "try{if(NabdSecure.hasBiometric())"
+            + "NabdSecure.biometricUnlock()}catch(e){}}}"
+            + "else asked=false},500);})();";
+
 
     @Override
     public void onBackPressed() {

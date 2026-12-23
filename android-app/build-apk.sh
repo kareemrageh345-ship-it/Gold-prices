@@ -34,24 +34,29 @@ find "$APP/java" "$OUT/gen" -name '*.java' > "$OUT/sources.txt"
 "$BT/d8" --lib "$ANDROID_JAR" --min-api 24 --output "$OUT/dex" \
   $(find "$OUT/classes" -name '*.class')
 
-# 4) إدخال Dex، محاذاة، توقيع بمفتاح تطوير محلي (تجريبي، لا يُرفع أبدًا)
+# 4) إدخال Dex، محاذاة، توقيع بمفتاح الإصدار الخاص بكريم
+# المفتاح برّه المستودع تمامًا في مكان خاص بصلاحيات مقيدة،
+# وكلمة سره ما بتظهرش في الشات ولا في أي ملف مرفوع.
 cd "$OUT/dex" && zip -q ../unsigned.apk classes.dex && cd ../..
 "$BT/zipalign" -f 4 "$OUT/unsigned.apk" "$OUT/aligned.apk"
 
-KEYSTORE="${KEYSTORE:-$HOME/workspace/projects/nabd-al-dahab/android-app/keystore/dev.keystore}"
-mkdir -p "$(dirname "$KEYSTORE")"
+SIGN_DIR="${NABD_SIGN_DIR:-$HOME/workspace/private/nabd-al-dahab-signing}"
+KEYSTORE="$SIGN_DIR/nabd-release.keystore"
+mkdir -p "$SIGN_DIR"
+chmod 700 "$SIGN_DIR"
 if [ ! -f "$KEYSTORE" ]; then
-  PASS="$(head -c 24 /dev/urandom | base64 | tr -d '/+=' | head -c 24)"
-  printf '%s' "$PASS" > "$(dirname "$KEYSTORE")/dev.pass"
-  chmod 600 "$(dirname "$KEYSTORE")/dev.pass"
-  "$JAVA_HOME/bin/keytool" -genkeypair -keystore "$KEYSTORE" -alias nabd-dev \
-    -keyalg RSA -keysize 2048 -validity 10000 \
+  PASS="$(head -c 36 /dev/urandom | base64 | tr -d '/+=' | head -c 36)"
+  printf '%s' "$PASS" > "$SIGN_DIR/keystore.pass"
+  chmod 600 "$SIGN_DIR/keystore.pass"
+  "$JAVA_HOME/bin/keytool" -genkeypair -keystore "$KEYSTORE" \
+    -alias nabd-release -keyalg RSA -keysize 4096 -validity 10000 \
     -storepass "$PASS" -keypass "$PASS" \
-    -dname "CN=Nabd Al-Dahab Dev, O=Nabd, C=EG" >/dev/null
+    -dname "CN=Karim Rageh, O=Nabd Al-Dahab, C=EG" >/dev/null
+  chmod 600 "$KEYSTORE"
 fi
-PASS="$(cat "$(dirname "$KEYSTORE")/dev.pass")"
+PASS="$(cat "$SIGN_DIR/keystore.pass")"
 mkdir -p "$HOME/workspace/your_files"
-"$BT/apksigner" sign --ks "$KEYSTORE" --ks-key-alias nabd-dev \
+"$BT/apksigner" sign --ks "$KEYSTORE" --ks-key-alias nabd-release \
   --ks-pass "pass:$PASS" --key-pass "pass:$PASS" \
   --out "$HOME/workspace/your_files/nabd-al-dahab.apk" "$OUT/aligned.apk"
 "$BT/apksigner" verify --verbose "$HOME/workspace/your_files/nabd-al-dahab.apk"

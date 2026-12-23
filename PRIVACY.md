@@ -9,8 +9,11 @@
 - النسخة الاحتياطية من خزنتك مشفرة بكلمة مرورك (AES-256-GCM)،
   وكلمة المرور لا تُخزن ولا نعرفها.
 - الاتصال الخارجي الوحيد هو جلب أسعار الذهب والمعادن والصرف والتاريخ
-  من مصادرها العامة: gold-api.com وopen.er-api.com وstooq.com
-  ومصادر مصرية منشورة لأسعار الصاغة والبنوك.
+  من مصادرها العامة: gold-api.com وYahoo Finance وCoinbase وKraken وopen.er-api.com
+  وexchangerate-api وcurrency-api وDaleelak لأسعار الصاغة والبنوك،
+  ومصادر أخبار منشورة (Google News وCNBC وسكاي نيوز عربية).
+- قفل الخزنة برمزك وتشفيرها على جهازك؛ وفي تطبيق الأندرويد بصمتك
+  تفتح القفل من غير ما الرمز يتحفظ صريحًا، ولقطة الشاشة ممنوعة جوّه الخزنة.
 - حذف بيانات التطبيق من جهازك يمسح كل ما هو محفوظ محليًا نهائيًا.
 
 ---
@@ -26,7 +29,11 @@ Last updated: December 2026
 - Vault backups are encrypted with your password (AES-256-GCM);
   the password is never stored or known to us.
 - The only external calls fetch gold, metals, exchange and history prices
-  from their public sources: gold-api.com, open.er-api.com, stooq.com,
-  and published Egyptian sources for market and bank prices.
+  from their public sources: gold-api.com, Yahoo Finance, Coinbase, Kraken, open.er-api.com,
+  exchangerate-api, currency-api, Daleelak for market and bank prices,
+  and published news sources (Google News, CNBC, Sky News Arabia).
+- The vault is PIN-locked and encrypted on your device; in the Android
+  app your fingerprint can unlock it without the PIN ever being stored
+  in plain text, and screenshots are blocked inside the vault.
 - Clearing the app's data on your device permanently deletes everything
   stored locally.
