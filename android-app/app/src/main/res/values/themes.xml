@@ -1,10 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- شاشة بداية أصلية فورية: الأيقونة الزجاجية على الزمردي، ثم شاشة التطبيق الداخلية -->
+    <!-- شاشة بداية أصلية فورية: الأيقونة الكريمي على ورقة التطبيق، ثم شاشة التطبيق الداخلية -->
     <style name="AppTheme" parent="android:Theme.Material.NoActionBar">
         <item name="android:windowBackground">@drawable/splash_background</item>
-        <item name="android:statusBarColor">@color/emerald_dark</item>
-        <item name="android:navigationBarColor">@color/emerald_dark</item>
-        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:statusBarColor">@color/app_sheet</item>
+        <item name="android:navigationBarColor">@color/app_sheet</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
     </style>
 </resources>

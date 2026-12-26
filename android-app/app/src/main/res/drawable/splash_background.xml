@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- وجه فتح واحد على هوية التطبيق: زمردي غامق والأيقونة الزجاجية في المنتصف -->
+<!-- وجه فتح واحد على هوية التطبيق: ورقة كريمي والأيقونة الكريمي الدهبي في المنتصف -->
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <item android:drawable="@color/emerald_dark" />
+    <item android:drawable="@color/app_sheet" />
     <item
         android:width="192dp"
         android:height="192dp"

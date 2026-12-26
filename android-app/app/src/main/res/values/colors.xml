@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- نفس زمردي هوية «نبض الدهب» في الويب -->
-    <color name="emerald_dark">#06231C</color>
+    <!-- كريمي دهبي: نفس خلفية أيقونة «نبض الدهب» الجديدة ونفس ورقة التطبيق بالنهار -->
+    <color name="creamy_gold">#DEC085</color>
+    <color name="app_sheet">#F7F3EA</color>
 </resources>

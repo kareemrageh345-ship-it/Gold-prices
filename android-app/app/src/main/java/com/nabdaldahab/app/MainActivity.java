@@ -65,7 +65,7 @@ public class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
 
         webView = new WebView(this);
-        webView.setBackgroundColor(0xFF06231C);
+        webView.setBackgroundColor(0xFFF7F3EA);
         setContentView(webView);
 
         WebSettings s = webView.getSettings();
@@ -74,6 +74,10 @@ public class MainActivity extends Activity {
         s.setDatabaseEnabled(true);
         s.setMediaPlaybackRequiresUserGesture(false); // صوت التنبيه
         s.setAllowFileAccess(false);            // الأصول عبر الأصل الداخلي بس
+        s.setAllowFileAccessFromFileURLs(false);
+        s.setAllowUniversalAccessFromFileURLs(false);
+        s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+        if (Build.VERSION.SDK_INT >= 26) s.setSafeBrowsingEnabled(true);
         s.setAllowContentAccess(true);          // صورة الإيصال من منتقي النظام
         s.setLoadWithOverviewMode(true);
         s.setUseWideViewPort(true);
@@ -109,6 +113,9 @@ public class MainActivity extends Activity {
             String path = uri.getPath();
             if (path == null || !path.startsWith("/assets/")) return null;
             String assetPath = path.substring("/assets/".length());
+            if (assetPath.contains("..") || assetPath.startsWith("/")
+                    || assetPath.contains("\\")) return new WebResourceResponse(
+                    "text/plain", "UTF-8", 403, "Forbidden", null, null);
             try {
                 InputStream in = getAssets().open(assetPath);
                 Map<String, String> headers = new HashMap<>();
@@ -134,6 +141,14 @@ public class MainActivity extends Activity {
                 WebView view, WebResourceRequest request) {
             Uri uri = request.getUrl();
             if (ASSET_HOST.equals(uri.getHost())) return false;
+            String scheme = uri.getScheme();
+            if ("mailto".equals(scheme) || "tel".equals(scheme)) {
+                try {
+                    startActivity(new Intent(Intent.ACTION_VIEW, uri));
+                } catch (Exception ignored) { }
+                return true;
+            }
+            if (!"https".equals(scheme) && !"http".equals(scheme)) return true;
             // خبر أو مصدر خارجي: يفتح في متصفح الجهاز، والتطبيق يفضل مكانه
             try {
                 startActivity(new Intent(Intent.ACTION_VIEW, uri));
@@ -188,13 +203,18 @@ public class MainActivity extends Activity {
     private void handleDownload(String url, String disposition, String mime) {
         String name = fileNameFrom(disposition, mime);
         if (url != null && url.startsWith("blob:")) {
-            String js = "fetch('" + url + "').then(r=>r.blob()).then(b=>{"
+            String js = "fetch(" + org.json.JSONObject.quote(url)
+                    + ").then(r=>r.blob()).then(b=>{"
                     + "var fr=new FileReader();"
                     + "fr.onload=function(){NabdDownload.save("
-                    + "fr.result.split(',')[1],'" + name + "','" + mime + "');};"
+                    + "fr.result.split(',')[1],"
+                    + org.json.JSONObject.quote(name) + ","
+                    + org.json.JSONObject.quote(mime == null ? "" : mime)
+                    + ");};"
                     + "fr.readAsDataURL(b);});";
             webView.evaluateJavascript(js, null);
-        } else if (url != null) {
+        } else if (url != null && (url.startsWith("https://")
+                || url.startsWith("http://"))) {
             try {
                 startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
             } catch (Exception ignored) { }
@@ -219,7 +239,15 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void save(String base64, String name, String mime) {
             try {
+                if (base64 == null || base64.length() > 40 * 1024 * 1024) {
+                    toast("الملف كبير زيادة"); return;
+                }
+                name = safeName(name);
+                mime = safeMime(mime);
                 byte[] bytes = Base64.decode(base64, Base64.DEFAULT);
+                if (bytes.length > 30 * 1024 * 1024) {
+                    toast("الملف كبير زيادة"); return;
+                }
                 if (Build.VERSION.SDK_INT >= 29) {
                     ContentValues values = new ContentValues();
                     values.put(MediaStore.Downloads.DISPLAY_NAME, name);
@@ -243,6 +271,27 @@ public class MainActivity extends Activity {
                 toast("ما عرفتش أحفظ الملف");
             }
         }
+    }
+
+    private String safeName(String name) {
+        if (name == null) name = "nabd-al-dahab-download";
+        name = name.replace("\\", "/");
+        int slash = name.lastIndexOf('/');
+        if (slash >= 0) name = name.substring(slash + 1);
+        name = name.replaceAll("[^\\p{L}\\p{N}._ -]", "_").trim();
+        if (name.isEmpty() || name.equals(".") || name.equals("..")) {
+            name = "nabd-al-dahab-download";
+        }
+        if (name.length() > 120) name = name.substring(0, 120);
+        return name;
+    }
+
+    private String safeMime(String mime) {
+        if ("application/json".equals(mime) || "image/png".equals(mime)
+                || "image/jpeg".equals(mime) || "text/plain".equals(mime)) {
+            return mime;
+        }
+        return "application/octet-stream";
     }
 
     private void toast(final String text) {
@@ -395,13 +444,14 @@ public class MainActivity extends Activity {
             "(function(){if(window.__nabdSecure)return;"
             + "window.__nabdSecure=1;var lastSecure=null,asked=false,"
             + "pending=null;"
-            + "function txt(){return document.body?document.body.innerText:''}"
-            + "function locked(){var t=txt();"
-            + "return t.indexOf('الخزنة مقفولة')>=0"
-            + "||t.indexOf('Vault locked')>=0}"
-            + "function inVault(){var t=txt();return locked()"
-            + "||t.indexOf('القيمة الحالية بسعر السوق')>=0"
-            + "||t.indexOf('Current value at market price')>=0}"
+            + "function sec(a,b){var els=document.querySelectorAll("
+            + "'section[aria-label=\\\"' + a + '\\\"],"
+            + "section[aria-label=\\\"' + b + '\\\"]');"
+            + "for(var i=0;i<els.length;i++)"
+            + "if(els[i].getClientRects().length)return true;"
+            + "return false}"
+            + "function locked(){return sec('الخزنة مقفولة','Vault locked')}"
+            + "function inVault(){return locked()||sec('خزنتي','My Vault')}"
             + "window.__nabdFillPin=function(pin){"
             + "var inp=document.querySelector('input[type=password]');"
             + "if(!inp)return;"
@@ -417,7 +467,8 @@ public class MainActivity extends Activity {
             + "document.addEventListener('click',function(){"
             + "var inp=document.querySelector('input[type=password]');"
             + "if(inp&&inp.value&&inp.value.length>=8){pending=inp.value;"
-            + "setTimeout(function(){var t=txt();"
+            + "setTimeout(function(){"
+            + "var t=document.body?document.body.textContent:'';"
             + "if(pending&&(!locked()"
             + "||t.indexOf('اتفعّل قفل الخزنة')>=0)){"
             + "try{NabdSecure.enroll(pending)}catch(e){}"
