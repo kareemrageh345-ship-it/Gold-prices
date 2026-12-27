@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # بناء APK «نبض الدهب» دون Gradle: aapt2 + javac + d8 + zipalign + apksigner
-# يتطلب: JDK 17 وAndroid SDK (platform 34 + build-tools 34) في ~/workspace/tools/android
+# يتطلب: JDK 17 وAndroid SDK (platform 35 + build-tools 35) في ~/workspace/tools/android
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -8,8 +8,8 @@ TOOLS="${ANDROID_TOOLS:-$HOME/workspace/tools/android}"
 export JAVA_HOME="${JAVA_HOME:-$TOOLS/jdk-17.0.21.1+2}"
 export PATH="$JAVA_HOME/bin:$PATH"
 SDK="${ANDROID_SDK_ROOT:-$TOOLS/sdk}"
-BT="$SDK/build-tools/34.0.0"
-ANDROID_JAR="$SDK/platforms/android-34/android.jar"
+BT="$SDK/build-tools/35.0.0"
+ANDROID_JAR="$SDK/platforms/android-35/android.jar"
 APP=app/src/main
 OUT=build
 rm -rf "$OUT"
@@ -44,6 +44,9 @@ SIGN_DIR="${NABD_SIGN_DIR:-$HOME/workspace/private/nabd-al-dahab-signing}"
 KEYSTORE="$SIGN_DIR/nabd-release.keystore"
 mkdir -p "$SIGN_DIR"
 chmod 700 "$SIGN_DIR"
+if [ ! -f "$KEYSTORE" ] && [ "${NABD_ALLOW_NEW_KEY:-}" != "1" ]; then
+  echo "مفتاح التوقيع مش موجود: وقفت بدل ما أولّد مفتاح جديد يكسر التحديثات. لو ده أول بناء فعلًا شغّل NABD_ALLOW_NEW_KEY=1" >&2; exit 1
+fi
 if [ ! -f "$KEYSTORE" ]; then
   PASS="$(head -c 36 /dev/urandom | base64 | tr -d '/+=' | head -c 36)"
   printf '%s' "$PASS" > "$SIGN_DIR/keystore.pass"
@@ -58,6 +61,6 @@ PASS="$(cat "$SIGN_DIR/keystore.pass")"
 mkdir -p "$HOME/workspace/your_files"
 "$BT/apksigner" sign --ks "$KEYSTORE" --ks-key-alias nabd-release \
   --ks-pass "pass:$PASS" --key-pass "pass:$PASS" \
-  --out "$HOME/workspace/your_files/nabd-al-dahab.apk" "$OUT/aligned.apk"
-"$BT/apksigner" verify --verbose "$HOME/workspace/your_files/nabd-al-dahab.apk"
-ls -lh "$HOME/workspace/your_files/nabd-al-dahab.apk"
+  --out "${NABD_APK_OUT:-$HOME/workspace/your_files/nabd-al-dahab.apk}" "$OUT/aligned.apk"
+"$BT/apksigner" verify --verbose "${NABD_APK_OUT:-$HOME/workspace/your_files/nabd-al-dahab.apk}"
+ls -lh "${NABD_APK_OUT:-$HOME/workspace/your_files/nabd-al-dahab.apk}"
