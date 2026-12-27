@@ -1,11 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- وجه فتح واحد على هوية التطبيق: ورقة كريمي والأيقونة الكريمي الدهبي في المنتصف -->
+<!-- وجه فتح واحد مندمج بلا مربع: ورقة التطبيق فقط، ثم شاشة بداية التطبيق
+     الداخلية (اللوجو مندمج في الخلفية، 2.6 ثانية) من نسخة المساحة نفسها.
+     أيقونة مربعة معتمة هنا كانت هتظهر كمربع قبل شاشة المساحة. -->
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
     <item android:drawable="@color/app_sheet" />
-    <item
-        android:width="192dp"
-        android:height="192dp"
-        android:gravity="center">
-        <bitmap android:src="@drawable/splash_icon" android:gravity="fill" />
-    </item>
 </layer-list>
