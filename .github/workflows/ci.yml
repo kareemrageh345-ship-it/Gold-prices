@@ -1,0 +1,48 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Setup Android SDK (platform 35, build-tools 35.0.0)
+        uses: android-actions/setup-android@v3
+        with:
+          packages: "platforms;android-35 build-tools;35.0.0"
+
+      - name: Verify web SHA256SUMS
+        working-directory: web
+        run: sha256sum -c SHA256SUMS.txt
+
+      - name: Check JS module syntax
+        run: |
+          for f in web/assets/*.js; do
+            node --input-type=module --check < "$f"
+          done
+
+      - name: Build unsigned Android APK
+        env:
+          NABD_UNSIGNED: "1"
+          NABD_APK_OUT: "${{ runner.temp }}/nabd-al-dahab-unsigned.apk"
+        run: |
+          chmod +x android-app/build-apk.sh
+          ./android-app/build-apk.sh
+          ls -lh "$NABD_APK_OUT"
