@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- كريمي دهبي: نفس خلفية أيقونة «نبض الدهب» الجديدة ونفس ورقة التطبيق بالنهار -->
-    <color name="creamy_gold">#DEC085</color>
+    <!-- غامق فحمي: نفس أرضية أيقونة «نبض الدهب» النهائية (قلب دهبي ونبض أحمر واسم دهبي) -->
+    <color name="icon_ground">#252117</color>
     <color name="app_sheet">#F7F3EA</color>
 </resources>

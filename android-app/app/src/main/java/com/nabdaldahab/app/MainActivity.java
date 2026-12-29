@@ -6,9 +6,6 @@ package com.nabdaldahab.app;
 // والروابط الخارجية (الأخبار والمصادر) بتفتح في متصفح الجهاز.
 
 import android.app.Activity;
-import android.app.NotificationChannel;
-import android.app.NotificationManager;
-import android.app.PendingIntent;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.hardware.biometrics.BiometricManager;
@@ -89,7 +86,8 @@ public class MainActivity extends Activity {
                 return insets;
             }
         });
-        createNotificationChannel();
+        NotifyHelper.createChannels(this);
+        PriceCheckJobService.reschedule(this);
 
         WebSettings s = webView.getSettings();
         s.setJavaScriptEnabled(true);
@@ -128,32 +126,25 @@ public class MainActivity extends Activity {
     }
 
     // إشعارات الجهاز: WebView ما بيدعمش Notification API،
-    // فالجسر ده بيستقبل تنبيهات الواجهة ويطلعها إشعار نظام حقيقي.
-    private void createNotificationChannel() {
-        if (Build.VERSION.SDK_INT < 26) return;
-        NotificationManager nm = (NotificationManager)
-                getSystemService(Context.NOTIFICATION_SERVICE);
-        if (nm == null) return;
-        NotificationChannel ch = new NotificationChannel(
-                "nabd_alerts", "تنبيهات نبض الدهب",
-                NotificationManager.IMPORTANCE_DEFAULT);
-        ch.setDescription("تنبيهات أسعار الذهب والحركة الكبيرة");
-        nm.createNotificationChannel(ch);
-    }
-
+    // فالجسر ده بيستقبل تنبيهات الواجهة ويطلعها إشعار نظام حقيقي
+    // في شريط الإشعارات حتى وهو بيتصفح تطبيق تاني، وبيزامن
+    // التنبيهات والإعدادات للفحص الخلفي والتطبيق مقفول.
     private class NotifyBridge {
         @JavascriptInterface
         public String permission() {
             if (Build.VERSION.SDK_INT < 33) return "granted";
-            return checkSelfPermission(
-                    "android.permission.POST_NOTIFICATIONS")
-                    == android.content.pm.PackageManager.PERMISSION_GRANTED
-                    ? "granted" : "default";
+            if (NotifyHelper.permitted(MainActivity.this)) return "granted";
+            SharedPreferences sp = getSharedPreferences(
+                    "nabd_notify", Context.MODE_PRIVATE);
+            return sp.getBoolean("asked", false) ? "denied" : "default";
         }
 
         @JavascriptInterface
         public void requestPermission() {
-            if (Build.VERSION.SDK_INT >= 33) {
+            if (Build.VERSION.SDK_INT >= 33
+                    && !NotifyHelper.permitted(MainActivity.this)) {
+                getSharedPreferences("nabd_notify", Context.MODE_PRIVATE)
+                        .edit().putBoolean("asked", true).apply();
                 runOnUiThread(new Runnable() {
                     @Override public void run() {
                         requestPermissions(new String[]{
@@ -165,29 +156,33 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public void show(String title, String body) {
+            showChannel(title, body, "price");
+        }
+
+        @JavascriptInterface
+        public void showChannel(String title, String body, String channel) {
+            String ch = NotifyHelper.channelFor(channel);
+            int id = NotifyHelper.CH_MOVE.equals(ch) ? 2001
+                    : NotifyHelper.CH_NEWS.equals(ch) ? 3001
+                    : 1001 + (int) (System.currentTimeMillis() % 900);
+            NotifyHelper.show(MainActivity.this, ch, id, title, body,
+                    true, true);
+        }
+
+        // مزامنة التنبيهات والإعدادات من الواجهة (localStorage) للغلاف:
+        // دي اللي بتخلي الفحص الخلفي يشتغل تلقائي أول ما يفعّل حاجة.
+        @JavascriptInterface
+        public void syncConfig(String json) {
             try {
-                if (!"granted".equals(permission())) return;
-                NotificationManager nm = (NotificationManager)
-                        getSystemService(Context.NOTIFICATION_SERVICE);
-                if (nm == null) return;
-                Intent open = new Intent(MainActivity.this, MainActivity.class);
-                PendingIntent pi = PendingIntent.getActivity(
-                        MainActivity.this, 0, open,
-                        PendingIntent.FLAG_UPDATE_CURRENT
-                                | PendingIntent.FLAG_IMMUTABLE);
-                android.app.Notification.Builder b =
-                        Build.VERSION.SDK_INT >= 26
-                        ? new android.app.Notification.Builder(
-                                MainActivity.this, "nabd_alerts")
-                        : new android.app.Notification.Builder(MainActivity.this);
-                b.setSmallIcon(android.R.drawable.stat_notify_more)
-                        .setContentTitle(title == null ? "نبض الدهب" : title)
-                        .setContentText(body == null ? "" : body)
-                        .setStyle(new android.app.Notification.BigTextStyle()
-                                .bigText(body == null ? "" : body))
-                        .setContentIntent(pi)
-                        .setAutoCancel(true);
-                nm.notify((int) (System.currentTimeMillis() % 100000), b.build());
+                if (json == null || json.length() > 256 * 1024) return;
+                org.json.JSONObject cfg = new org.json.JSONObject(json);
+                if (!cfg.has("alerts") && !cfg.has("settings")) return;
+                SharedPreferences sp = getSharedPreferences(
+                        "nabd_notify", Context.MODE_PRIVATE);
+                if (!json.equals(sp.getString("config", null))) {
+                    sp.edit().putString("config", json).apply();
+                    PriceCheckJobService.reschedule(MainActivity.this);
+                }
             } catch (Exception ignored) { }
         }
     }
@@ -598,14 +593,39 @@ public class MainActivity extends Activity {
             "(function(){if(window.__nabdSecure)return;"
             + "try{if(!('Notification' in window)&&window.NabdNotify){"
             + "window.Notification=function(t,o){"
-            + "NabdNotify.show(t,(o&&o.body)||'')};"
+            + "var b=(o&&o.body)||'';var txt=(t+' '+b).toLowerCase();"
+            + "var ch='price';"
+            + "if(/خبر|أخبار|news|headline/.test(txt))ch='news';"
+            + "else if(/حركة كبيرة|big move|اتحركت|moved/.test(txt))ch='move';"
+            + "NabdNotify.showChannel(t,b,ch)};"
             + "Object.defineProperty(window.Notification,'permission',"
             + "{get:function(){return NabdNotify.permission()}});"
             + "window.Notification.requestPermission=function(){"
             + "NabdNotify.requestPermission();"
             + "return new Promise(function(r){setTimeout(function(){"
             + "r(NabdNotify.permission())},1200)})}}catch(e){}"
-            + "window.__nabdSecure=1;var lastSecure=null,asked=false,"
+            + "window.__nabdSecure=1;"
+            // تصنيف الإشعار لقناته + مزامنة التنبيهات والإعدادات للغلاف
+            // كل ٥ ثواني لو اتغيرت، وطلب إذن الإشعارات مرة واحدة أول
+            // ما يفعّل تنبيه سعر (التفعيل الأول)، مش عند فتح التطبيق.
+            + "var lastSync='';function nabdSync(){try{"
+            + "var a=localStorage.getItem('nabd-dahab:v1:alerts')||'[]';"
+            + "var st=localStorage.getItem('nabd-dahab:v1:settings')||'{}';"
+            + "var payload=JSON.stringify({alerts:JSON.parse(a),"
+            + "settings:JSON.parse(st)});"
+            + "if(payload!==lastSync){lastSync=payload;"
+            + "NabdNotify.syncConfig(payload);"
+            + "var list=JSON.parse(a);var any=false;"
+            + "for(var i=0;i<list.length;i++)"
+            + "if(list[i]&&list[i].enabled)any=true;"
+            + "if(any&&NabdNotify.permission()==='default'"
+            + "&&!localStorage.getItem('nabd-notif-asked')){"
+            + "localStorage.setItem('nabd-notif-asked','1');"
+            + "NabdNotify.requestPermission()}}"
+            + "}catch(e){}}"
+            + "nabdSync();setInterval(nabdSync,5000);"
+            + "document.addEventListener('visibilitychange',nabdSync);"
+            + "var lastSecure=null,asked=false,"
             + "pending=null;"
             + "function sec(a,b){var els=document.querySelectorAll("
             + "'section[aria-label=\\\"' + a + '\\\"],"

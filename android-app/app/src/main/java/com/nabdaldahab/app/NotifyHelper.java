@@ -1,0 +1,160 @@
+package com.nabdaldahab.app;
+
+// إشعارات «نبض الدهب» برّه التطبيق: ٣ قنوات منفصلة يقدر كريم يتحكم
+// في صوت واهتزاز كل واحدة لوحدها من إعدادات أندرويد نفسه:
+// سعر (تنبيهات الحد الأدنى/الأقصى) — حركة كبيرة — أخبار.
+// الشكل واحد مرتب: أيقونة دهبية صغيرة، أيقونة التطبيق كبيرة،
+// نص كامل قابل للتمدد، والضغط بيفتح التطبيق.
+
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.content.Context;
+import android.content.Intent;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.drawable.Drawable;
+import android.media.AudioAttributes;
+import android.media.RingtoneManager;
+import android.net.Uri;
+import android.os.Build;
+
+public final class NotifyHelper {
+
+    public static final String CH_PRICE = "nabd_price";
+    public static final String CH_MOVE = "nabd_big_move";
+    public static final String CH_NEWS = "nabd_news";
+    private static final int GOLD = 0xFFC9A227;
+
+    private NotifyHelper() { }
+
+    public static String channelFor(String key) {
+        if ("move".equals(key) || CH_MOVE.equals(key)) return CH_MOVE;
+        if ("news".equals(key) || CH_NEWS.equals(key)) return CH_NEWS;
+        return CH_PRICE;
+    }
+
+    public static void createChannels(Context ctx) {
+        if (Build.VERSION.SDK_INT < 26) return;
+        NotificationManager nm = (NotificationManager)
+                ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+        if (nm == null) return;
+        Uri sound = RingtoneManager.getDefaultUri(
+                RingtoneManager.TYPE_NOTIFICATION);
+        AudioAttributes attrs = new AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build();
+        nm.createNotificationChannel(channel(CH_PRICE,
+                "تنبيهات السعر", "وصول الذهب للحد اللي حددته",
+                NotificationManager.IMPORTANCE_HIGH, sound, attrs,
+                new long[]{0, 180, 90, 180}));
+        nm.createNotificationChannel(channel(CH_MOVE,
+                "الحركة الكبيرة", "صعود أو نزول كبير في سعر الذهب",
+                NotificationManager.IMPORTANCE_HIGH, sound, attrs,
+                new long[]{0, 260, 110, 260, 110, 260}));
+        nm.createNotificationChannel(channel(CH_NEWS,
+                "أخبار الذهب", "أهم أخبار الذهب المؤثرة على السعر",
+                NotificationManager.IMPORTANCE_DEFAULT, sound, attrs,
+                new long[]{0, 140}));
+        // القناة القديمة الموحدة: تتشال عشان ما تفضلش مكررة في الإعدادات
+        try { nm.deleteNotificationChannel("nabd_alerts"); }
+        catch (Exception ignored) { }
+    }
+
+    private static NotificationChannel channel(String id, String name,
+            String desc, int importance, Uri sound,
+            AudioAttributes attrs, long[] vibration) {
+        NotificationChannel ch = new NotificationChannel(id, name, importance);
+        ch.setDescription(desc);
+        ch.setSound(sound, attrs);
+        ch.enableVibration(true);
+        ch.setVibrationPattern(vibration);
+        ch.enableLights(true);
+        ch.setLightColor(GOLD);
+        ch.setShowBadge(true);
+        ch.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
+        return ch;
+    }
+
+    public static boolean permitted(Context ctx) {
+        if (Build.VERSION.SDK_INT < 33) return true;
+        return ctx.checkSelfPermission(
+                "android.permission.POST_NOTIFICATIONS")
+                == android.content.pm.PackageManager.PERMISSION_GRANTED;
+    }
+
+    /** يطلع إشعار نظام حقيقي في شريط الإشعارات. id ثابت لكل تنبيه
+     *  عشان التكرار يحدّث نفس الإشعار بدل ما يزحم الشريط. */
+    public static void show(Context ctx, String channelKey, int id,
+            String title, String body, boolean sound, boolean vibration) {
+        try {
+            if (!permitted(ctx)) return;
+            createChannels(ctx);
+            NotificationManager nm = (NotificationManager)
+                    ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm == null) return;
+            String ch = channelFor(channelKey);
+            Intent open = new Intent(ctx, MainActivity.class);
+            open.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK
+                    | Intent.FLAG_ACTIVITY_CLEAR_TOP
+                    | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+            open.putExtra("nabd_open", ch);
+            PendingIntent pi = PendingIntent.getActivity(ctx, id, open,
+                    PendingIntent.FLAG_UPDATE_CURRENT
+                            | PendingIntent.FLAG_IMMUTABLE);
+            String t = (title == null || title.trim().isEmpty())
+                    ? "نبض الدهب" : title.trim();
+            String b = body == null ? "" : body.trim();
+            Notification.Builder nb = Build.VERSION.SDK_INT >= 26
+                    ? new Notification.Builder(ctx, ch)
+                    : new Notification.Builder(ctx);
+            nb.setSmallIcon(R.drawable.ic_stat_gold)
+                    .setColor(GOLD)
+                    .setContentTitle(t)
+                    .setContentText(b)
+                    .setStyle(new Notification.BigTextStyle()
+                            .bigText(b).setBigContentTitle(t)
+                            .setSummaryText("نبض الدهب"))
+                    .setSubText("نبض الدهب")
+                    .setWhen(System.currentTimeMillis())
+                    .setShowWhen(true)
+                    .setCategory(Notification.CATEGORY_STATUS)
+                    .setVisibility(Notification.VISIBILITY_PUBLIC)
+                    .setContentIntent(pi)
+                    .setAutoCancel(true)
+                    .setOnlyAlertOnce(false);
+            Bitmap large = largeIcon(ctx);
+            if (large != null) nb.setLargeIcon(large);
+            if (Build.VERSION.SDK_INT < 26) {
+                // قبل أندرويد 8 مفيش قنوات: الصوت والاهتزاز على الإشعار نفسه
+                int defaults = 0;
+                if (sound) defaults |= Notification.DEFAULT_SOUND;
+                if (vibration) defaults |= Notification.DEFAULT_VIBRATE;
+                nb.setDefaults(defaults);
+                nb.setPriority(CH_NEWS.equals(ch)
+                        ? Notification.PRIORITY_DEFAULT
+                        : Notification.PRIORITY_HIGH);
+            }
+            nm.notify(id, nb.build());
+        } catch (Exception ignored) { }
+    }
+
+    private static Bitmap largeIcon(Context ctx) {
+        try {
+            Drawable d = ctx.getResources().getDrawable(
+                    R.mipmap.ic_launcher, null);
+            if (d == null) return null;
+            int size = 192;
+            Bitmap bmp = Bitmap.createBitmap(size, size,
+                    Bitmap.Config.ARGB_8888);
+            Canvas canvas = new Canvas(bmp);
+            d.setBounds(0, 0, size, size);
+            d.draw(canvas);
+            return bmp;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+}
