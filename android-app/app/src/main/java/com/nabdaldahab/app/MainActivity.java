@@ -6,24 +6,27 @@ package com.nabdaldahab.app;
 // والروابط الخارجية (الأخبار والمصادر) بتفتح في متصفح الجهاز.
 
 import android.app.Activity;
+import android.content.ContentValues;
 import android.content.Context;
+import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
+import android.graphics.Bitmap;
 import android.hardware.biometrics.BiometricManager;
 import android.hardware.biometrics.BiometricPrompt;
-import android.os.CancellationSignal;
-import android.security.keystore.KeyGenParameterSpec;
-import android.security.keystore.KeyProperties;
-import android.view.View;
-import android.view.WindowInsets;
-import android.view.WindowManager;
-import android.content.ContentValues;
-import android.content.Intent;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.CancellationSignal;
 import android.os.Environment;
 import android.provider.MediaStore;
+import android.security.keystore.KeyGenParameterSpec;
+import android.security.keystore.KeyProperties;
 import android.util.Base64;
+import android.util.Base64InputStream;
+import android.view.View;
+import android.view.WindowInsets;
+import android.view.WindowManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.MimeTypeMap;
 import android.webkit.ValueCallback;
@@ -34,15 +37,20 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.Toast;
+import android.window.OnBackInvokedCallback;
+import android.window.OnBackInvokedDispatcher;
 
+import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyStore;
 import java.util.HashMap;
+import java.util.Locale;
 import java.util.Map;
 
 import javax.crypto.Cipher;
@@ -53,14 +61,21 @@ import javax.crypto.spec.GCMParameterSpec;
 public class MainActivity extends Activity {
 
     private static final String ASSET_HOST = "appassets.androidplatform.net";
-    // نسخة العميل المصدّرة من المساحة نفسها حرفيًا، مدمجة جوّه التطبيق:
-    // بتتفتح مباشرة من الأصل الداخلي من غير أي رابط مشاركة أو تسجيل،
-    // والأسعار مربوطة بسيرفرات خارجية مباشرة من طبقة بياناتها.
-    private static final String START_URL =
-            "https://" + ASSET_HOST + "/assets/web/index.html";
+    private static final String ASSET_ORIGIN = "https://" + ASSET_HOST + "/";
+    private static final String START_URL = ASSET_ORIGIN + "assets/web/index.html";
+    private static final int REQ_FILE = 1001;
+    private static final int REQ_NOTIF = 1002;
+    private static final int MAX_DOWNLOAD_BYTES = 30 * 1024 * 1024;
+    private static final int MAX_BASE64_CHARS = 42 * 1024 * 1024;
+
+    private static final String KEY_ALIAS = "nabd_vault_pin";
+    private static final String PREFS_SECURE = "nabd_secure";
+    private static final String PREFS_NOTIFY = "nabd_notify";
 
     private WebView webView;
     private ValueCallback<Uri[]> fileCallback;
+    private volatile String currentUrl = START_URL;
+    private OnBackInvokedCallback backCallback;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -72,38 +87,17 @@ public class MainActivity extends Activity {
         // أندرويد 15 (target 35): المحتوى بيمتد تحت الشريطين،
         // فنحجز حشو أشرطة النظام عشان الشريط السفلي ما يختفيش تحتها.
         webView.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
-            @Override public WindowInsets onApplyWindowInsets(View v, WindowInsets insets) {
-                int top = 0, bottom = 0;
-                if (Build.VERSION.SDK_INT >= 30) {
-                    android.graphics.Insets bars = insets.getInsets(
-                            WindowInsets.Type.systemBars());
-                    top = bars.top; bottom = bars.bottom;
-                } else {
-                    top = insets.getSystemWindowInsetTop();
-                    bottom = insets.getSystemWindowInsetBottom();
-                }
-                v.setPadding(0, top, 0, bottom);
+            @Override
+            public WindowInsets onApplyWindowInsets(View v, WindowInsets insets) {
+                int[] bars = systemBarInsets(insets);
+                v.setPadding(0, bars[0], 0, bars[1]);
                 return insets;
             }
         });
         NotifyHelper.createChannels(this);
         PriceCheckJobService.reschedule(this);
 
-        WebSettings s = webView.getSettings();
-        s.setJavaScriptEnabled(true);
-        s.setDomStorageEnabled(true);           // الخزنة والتنبيهات والإعدادات
-        s.setDatabaseEnabled(true);
-        s.setMediaPlaybackRequiresUserGesture(false); // صوت التنبيه
-        s.setAllowFileAccess(false);            // الأصول عبر الأصل الداخلي بس
-        s.setAllowFileAccessFromFileURLs(false);
-        s.setAllowUniversalAccessFromFileURLs(false);
-        s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
-        if (Build.VERSION.SDK_INT >= 26) s.setSafeBrowsingEnabled(true);
-        s.setAllowContentAccess(true);          // صورة الإيصال من منتقي النظام
-        s.setLoadWithOverviewMode(true);
-        s.setUseWideViewPort(true);
-        s.setSupportZoom(false);
-        s.setCacheMode(WebSettings.LOAD_DEFAULT);
+        configureWebSettings(webView.getSettings());
 
         webView.setWebViewClient(new Client());
         webView.setWebChromeClient(new Chrome());
@@ -118,6 +112,8 @@ public class MainActivity extends Activity {
             }
         });
 
+        registerBackHandler();
+
         if (savedInstanceState != null) {
             webView.restoreState(savedInstanceState);
         } else {
@@ -125,32 +121,84 @@ public class MainActivity extends Activity {
         }
     }
 
+    @SuppressWarnings("deprecation")
+    private static int[] systemBarInsets(WindowInsets insets) {
+        if (Build.VERSION.SDK_INT >= 30) {
+            android.graphics.Insets bars = insets.getInsets(
+                    WindowInsets.Type.systemBars());
+            return new int[]{bars.top, bars.bottom};
+        }
+        return new int[]{insets.getSystemWindowInsetTop(),
+                insets.getSystemWindowInsetBottom()};
+    }
+
+    @SuppressWarnings("deprecation")
+    private static void configureWebSettings(WebSettings s) {
+        s.setJavaScriptEnabled(true);
+        s.setDomStorageEnabled(true);           // الخزنة والتنبيهات والإعدادات
+        s.setDatabaseEnabled(true);
+        s.setMediaPlaybackRequiresUserGesture(false); // صوت التنبيه
+        s.setAllowFileAccess(false);            // الأصول عبر الأصل الداخلي بس
+        s.setAllowFileAccessFromFileURLs(false);
+        s.setAllowUniversalAccessFromFileURLs(false);
+        s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+        if (Build.VERSION.SDK_INT >= 26) s.setSafeBrowsingEnabled(true);
+        s.setAllowContentAccess(true);          // صورة الإيصال من منتقي النظام
+        s.setLoadWithOverviewMode(true);
+        s.setUseWideViewPort(true);
+        s.setSupportZoom(false);
+        s.setCacheMode(WebSettings.LOAD_DEFAULT);
+    }
+
+    private void registerBackHandler() {
+        if (Build.VERSION.SDK_INT >= 33) {
+            backCallback = new OnBackInvokedCallback() {
+                @Override
+                public void onBackInvoked() {
+                    if (webView != null && webView.canGoBack()) {
+                        webView.goBack();
+                    } else {
+                        finish();
+                    }
+                }
+            };
+            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                    OnBackInvokedDispatcher.PRIORITY_DEFAULT, backCallback);
+        }
+    }
+
+    private boolean isTrustedOrigin() {
+        String u = currentUrl;
+        return u != null && u.startsWith(ASSET_ORIGIN);
+    }
+
     // إشعارات الجهاز: WebView ما بيدعمش Notification API،
     // فالجسر ده بيستقبل تنبيهات الواجهة ويطلعها إشعار نظام حقيقي
-    // في شريط الإشعارات حتى وهو بيتصفح تطبيق تاني، وبيزامن
-    // التنبيهات والإعدادات للفحص الخلفي والتطبيق مقفول.
+    // في شريط الإشعارات، وبيزامن التنبيهات والإعدادات للفحص الخلفي.
     private class NotifyBridge {
         @JavascriptInterface
         public String permission() {
+            if (!isTrustedOrigin()) return "denied";
             if (Build.VERSION.SDK_INT < 33) return "granted";
             if (NotifyHelper.permitted(MainActivity.this)) return "granted";
             SharedPreferences sp = getSharedPreferences(
-                    "nabd_notify", Context.MODE_PRIVATE);
-            return sp.getBoolean("asked", false) ? "denied" : "default";
+                    PREFS_NOTIFY, Context.MODE_PRIVATE);
+            return sp.getBoolean("denied", false) ? "denied" : "default";
         }
 
         @JavascriptInterface
         public void requestPermission() {
+            if (!isTrustedOrigin()) return;
             if (Build.VERSION.SDK_INT >= 33
                     && !NotifyHelper.permitted(MainActivity.this)) {
-                getSharedPreferences("nabd_notify", Context.MODE_PRIVATE)
-                        .edit().putBoolean("asked", true).apply();
                 runOnUiThread(new Runnable() {
                     @Override public void run() {
                         requestPermissions(new String[]{
-                                "android.permission.POST_NOTIFICATIONS"}, 1002);
+                                "android.permission.POST_NOTIFICATIONS"}, REQ_NOTIF);
                     }
                 });
+            } else {
+                notifyJsPermission("granted");
             }
         }
 
@@ -161,30 +209,81 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public void showChannel(String title, String body, String channel) {
+            if (!isTrustedOrigin()) return;
             String ch = NotifyHelper.channelFor(channel);
-            int id = NotifyHelper.CH_MOVE.equals(ch) ? 2001
-                    : NotifyHelper.CH_NEWS.equals(ch) ? 3001
-                    : 1001 + (int) (System.currentTimeMillis() % 900);
+            int id = NotifyHelper.CH_MOVE.equals(ch) ? NotifyHelper.ID_MOVE
+                    : NotifyHelper.CH_NEWS.equals(ch) ? NotifyHelper.ID_NEWS
+                    : NotifyHelper.alertNotifId(title);
+            boolean[] prefs = readSoundVibPrefs();
             NotifyHelper.show(MainActivity.this, ch, id, title, body,
-                    true, true);
+                    prefs[0], prefs[1]);
         }
 
-        // مزامنة التنبيهات والإعدادات من الواجهة (localStorage) للغلاف:
-        // دي اللي بتخلي الفحص الخلفي يشتغل تلقائي أول ما يفعّل حاجة.
+        // مزامنة التنبيهات والإعدادات من الواجهة (localStorage) للغلاف
         @JavascriptInterface
         public void syncConfig(String json) {
+            if (!isTrustedOrigin()) return;
             try {
                 if (json == null || json.length() > 256 * 1024) return;
                 org.json.JSONObject cfg = new org.json.JSONObject(json);
                 if (!cfg.has("alerts") && !cfg.has("settings")) return;
                 SharedPreferences sp = getSharedPreferences(
-                        "nabd_notify", Context.MODE_PRIVATE);
+                        PREFS_NOTIFY, Context.MODE_PRIVATE);
                 if (!json.equals(sp.getString("config", null))) {
                     sp.edit().putString("config", json).apply();
                     PriceCheckJobService.reschedule(MainActivity.this);
                 }
             } catch (Exception ignored) { }
         }
+
+        @JavascriptInterface
+        public void clearData() {
+            if (!isTrustedOrigin()) return;
+            PriceCheckJobService.clearState(MainActivity.this);
+        }
+    }
+
+    private boolean[] readSoundVibPrefs() {
+        boolean sound = true;
+        boolean vibration = true;
+        try {
+            String raw = getSharedPreferences(PREFS_NOTIFY, Context.MODE_PRIVATE)
+                    .getString("config", null);
+            if (raw != null) {
+                org.json.JSONObject cfg = new org.json.JSONObject(raw);
+                org.json.JSONObject settings = cfg.optJSONObject("settings");
+                if (settings != null) {
+                    sound = settings.optBoolean("sound", true);
+                    vibration = settings.optBoolean("vibration", true);
+                }
+            }
+        } catch (Exception ignored) { }
+        return new boolean[]{sound, vibration};
+    }
+
+    private void notifyJsPermission(final String status) {
+        runOnUiThread(new Runnable() {
+            @Override public void run() {
+                if (webView == null) return;
+                String js = "window.__nabdOnNotifPermission && "
+                        + "window.__nabdOnNotifPermission("
+                        + org.json.JSONObject.quote(status) + ");";
+                webView.evaluateJavascript(js, null);
+            }
+        });
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode,
+            String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode != REQ_NOTIF) return;
+        boolean granted = grantResults != null && grantResults.length > 0
+                && grantResults[0] == PackageManager.PERMISSION_GRANTED;
+        SharedPreferences sp = getSharedPreferences(
+                PREFS_NOTIFY, Context.MODE_PRIVATE);
+        sp.edit().putBoolean("denied", !granted).apply();
+        notifyJsPermission(granted ? "granted" : "denied");
     }
 
     // تقديم ملفات التطبيق المحلية من assets تحت الأصل الداخلي
@@ -198,8 +297,10 @@ public class MainActivity extends Activity {
             if (path == null || !path.startsWith("/assets/")) return null;
             String assetPath = path.substring("/assets/".length());
             if (assetPath.contains("..") || assetPath.startsWith("/")
-                    || assetPath.contains("\\")) return new WebResourceResponse(
-                    "text/plain", "UTF-8", 403, "Forbidden", null, null);
+                    || assetPath.contains("\\")) {
+                return new WebResourceResponse(
+                        "text/plain", "UTF-8", 403, "Forbidden", null, null);
+            }
             try {
                 InputStream in = getAssets().open(assetPath);
                 Map<String, String> headers = new HashMap<>();
@@ -213,9 +314,16 @@ public class MainActivity extends Activity {
         }
 
         @Override
+        public void onPageStarted(WebView view, String url, Bitmap favicon) {
+            super.onPageStarted(view, url, favicon);
+            if (url != null) currentUrl = url;
+        }
+
+        @Override
         public void onPageFinished(WebView view, String url) {
             super.onPageFinished(view, url);
-            if (url != null && url.startsWith("https://" + ASSET_HOST)) {
+            if (url != null) currentUrl = url;
+            if (url != null && url.startsWith(ASSET_ORIGIN)) {
                 view.evaluateJavascript(SECURE_SCRIPT, null);
             }
         }
@@ -223,7 +331,6 @@ public class MainActivity extends Activity {
         @Override
         public boolean onRenderProcessGone(WebView view,
                 android.webkit.RenderProcessGoneDetail detail) {
-            // محرك العرض وقع: أعد تحميل الصفحة بدل ما التطبيق يقع كله
             try { view.loadUrl(START_URL); } catch (Exception ignored) { }
             return true;
         }
@@ -241,7 +348,6 @@ public class MainActivity extends Activity {
                 return true;
             }
             if (!"https".equals(scheme) && !"http".equals(scheme)) return true;
-            // خبر أو مصدر خارجي: يفتح في متصفح الجهاز، والتطبيق يفضل مكانه
             try {
                 startActivity(new Intent(Intent.ACTION_VIEW, uri));
             } catch (Exception ignored) { }
@@ -249,15 +355,24 @@ public class MainActivity extends Activity {
         }
     }
 
-    private String mimeOf(String path) {
+    static String mimeOf(String path) {
+        if (path == null) return "application/octet-stream";
+        String lower = path.toLowerCase(Locale.US);
+        if (lower.endsWith(".html") || lower.endsWith(".htm")) return "text/html";
+        if (lower.endsWith(".js") || lower.endsWith(".mjs")) return "text/javascript";
+        if (lower.endsWith(".css")) return "text/css";
+        if (lower.endsWith(".json")) return "application/json";
+        if (lower.endsWith(".svg")) return "image/svg+xml";
+        if (lower.endsWith(".png")) return "image/png";
+        if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) return "image/jpeg";
+        if (lower.endsWith(".webp")) return "image/webp";
+        if (lower.endsWith(".woff2")) return "font/woff2";
+        if (lower.endsWith(".woff")) return "font/woff";
+        if (lower.endsWith(".ttf")) return "font/ttf";
         String ext = MimeTypeMap.getFileExtensionFromUrl(path);
         String mime = ext == null ? null
                 : MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext);
-        if (mime != null) return mime;
-        if (path.endsWith(".js")) return "text/javascript";
-        if (path.endsWith(".css")) return "text/css";
-        if (path.endsWith(".svg")) return "image/svg+xml";
-        return "application/octet-stream";
+        return mime != null ? mime : "application/octet-stream";
     }
 
     // منتقي ملفات النظام: صورة إيصال الخزنة واستيراد النسخة الاحتياطية
@@ -269,7 +384,7 @@ public class MainActivity extends Activity {
             if (fileCallback != null) fileCallback.onReceiveValue(null);
             fileCallback = callback;
             try {
-                startActivityForResult(params.createIntent(), 1001);
+                startActivityForResult(params.createIntent(), REQ_FILE);
             } catch (Exception e) {
                 fileCallback = null;
                 return false;
@@ -281,7 +396,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode != 1001 || fileCallback == null) return;
+        if (requestCode != REQ_FILE || fileCallback == null) return;
         Uri[] result = null;
         if (resultCode == RESULT_OK && data != null && data.getData() != null) {
             result = new Uri[]{data.getData()};
@@ -290,8 +405,7 @@ public class MainActivity extends Activity {
         fileCallback = null;
     }
 
-    // تنزيلات التطبيق (نسخة الخزنة الاحتياطية وصور المشاركة والـQR):
-    // بتتولد كـblob جوّه الصفحة، فنحوّلها ونحفظها في مجلد التنزيلات.
+    // تنزيلات التطبيق (نسخة الخزنة الاحتياطية وصور المشاركة والـQR)
     private void handleDownload(String url, String disposition, String mime) {
         String name = fileNameFrom(disposition, mime);
         if (url != null && url.startsWith("blob:")) {
@@ -313,12 +427,35 @@ public class MainActivity extends Activity {
         }
     }
 
-    private String fileNameFrom(String disposition, String mime) {
+    static String fileNameFrom(String disposition, String mime) {
         if (disposition != null) {
-            int i = disposition.indexOf("filename=");
+            // 1) RFC 5987 filename*=UTF-8''encoded-name
+            int star = disposition.toLowerCase(Locale.US).indexOf("filename*=");
+            if (star >= 0) {
+                String part = disposition.substring(star + 10);
+                int semi = part.indexOf(';');
+                if (semi >= 0) part = part.substring(0, semi);
+                part = part.trim().replace("\"", "");
+                int q = part.indexOf("''");
+                if (q >= 0) part = part.substring(q + 2);
+                try {
+                    String decoded = URLDecoder.decode(part, "UTF-8").trim();
+                    if (!decoded.isEmpty()) return decoded;
+                } catch (Exception ignored) { }
+            }
+            // 2) Standard filename="name.ext" or filename=name.ext (stop at ';')
+            int i = disposition.toLowerCase(Locale.US).indexOf("filename=");
             if (i >= 0) {
-                String name = disposition.substring(i + 9)
-                        .replace("\"", "").replace(";", "").trim();
+                String part = disposition.substring(i + 9).trim();
+                String name;
+                if (part.startsWith("\"")) {
+                    int end = part.indexOf('"', 1);
+                    name = end >= 0 ? part.substring(1, end) : part.substring(1);
+                } else {
+                    int semi = part.indexOf(';');
+                    name = semi >= 0 ? part.substring(0, semi) : part;
+                }
+                name = name.trim();
                 if (!name.isEmpty()) return name;
             }
         }
@@ -330,42 +467,56 @@ public class MainActivity extends Activity {
     private class DownloadBridge {
         @JavascriptInterface
         public void save(String base64, String name, String mime) {
+            if (!isTrustedOrigin()) return;
+            Uri createdUri = null;
             try {
-                if (base64 == null || base64.length() > 40 * 1024 * 1024) {
-                    toast("الملف كبير زيادة"); return;
+                if (base64 == null || base64.length() > MAX_BASE64_CHARS) {
+                    toast("الملف كبير زيادة");
+                    return;
                 }
                 name = safeName(name);
                 mime = safeMime(mime);
-                byte[] bytes = Base64.decode(base64, Base64.DEFAULT);
-                if (bytes.length > 30 * 1024 * 1024) {
-                    toast("الملف كبير زيادة"); return;
-                }
+                byte[] rawB64 = base64.getBytes(StandardCharsets.US_ASCII);
+                OutputStream out;
                 if (Build.VERSION.SDK_INT >= 29) {
                     ContentValues values = new ContentValues();
                     values.put(MediaStore.Downloads.DISPLAY_NAME, name);
                     values.put(MediaStore.Downloads.MIME_TYPE, mime);
-                    Uri uri = getContentResolver().insert(
+                    createdUri = getContentResolver().insert(
                             MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
-                    if (uri == null) throw new IOException("no uri");
-                    try (OutputStream out =
-                                 getContentResolver().openOutputStream(uri)) {
-                        out.write(bytes);
-                    }
+                    if (createdUri == null) throw new IOException("no uri");
+                    out = getContentResolver().openOutputStream(createdUri);
+                    if (out == null) throw new IOException("no output stream");
                 } else {
                     File dir = getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
-                    try (FileOutputStream out =
-                                 new FileOutputStream(new File(dir, name))) {
-                        out.write(bytes);
+                    out = new FileOutputStream(new File(dir, name));
+                }
+                long total = 0;
+                try (InputStream in = new Base64InputStream(
+                        new ByteArrayInputStream(rawB64), Base64.DEFAULT);
+                     OutputStream target = out) {
+                    byte[] buf = new byte[16 * 1024];
+                    int n;
+                    while ((n = in.read(buf)) != -1) {
+                        total += n;
+                        if (total > MAX_DOWNLOAD_BYTES) {
+                            throw new IOException("download too large");
+                        }
+                        target.write(buf, 0, n);
                     }
                 }
                 toast("اتحفظ في التنزيلات: " + name);
             } catch (Exception e) {
+                if (createdUri != null && Build.VERSION.SDK_INT >= 29) {
+                    try { getContentResolver().delete(createdUri, null, null); }
+                    catch (Exception ignored) { }
+                }
                 toast("ما عرفتش أحفظ الملف");
             }
         }
     }
 
-    private String safeName(String name) {
+    static String safeName(String name) {
         if (name == null) name = "nabd-al-dahab-download";
         name = name.replace("\\", "/");
         int slash = name.lastIndexOf('/');
@@ -378,7 +529,7 @@ public class MainActivity extends Activity {
         return name;
     }
 
-    private String safeMime(String mime) {
+    static String safeMime(String mime) {
         if ("application/json".equals(mime) || "image/png".equals(mime)
                 || "image/jpeg".equals(mime) || "text/plain".equals(mime)) {
             return mime;
@@ -395,15 +546,11 @@ public class MainActivity extends Activity {
     }
 
     // جسر الأمان: منع لقطة الشاشة/التسجيل داخل الخزنة (FLAG_SECURE)
-    // وبصمة الفون لفتح قفل الخزنة. الرمز نفسه ما بيتحفظش صريح أبدًا:
-    // بيتحفظ مشفرًا بمفتاح Android Keystore ما يشتغلش غير بعد بصمة ناجحة،
-    // والرمز اليدوي يفضل بديلًا دائمًا في الواجهة.
-    private static final String KEY_ALIAS = "nabd_vault_pin";
-    private static final String PREFS = "nabd_secure";
-
+    // وبصمة الفون لفتح قفل الخزنة عبر Android Keystore.
     private class SecureBridge {
         @JavascriptInterface
         public void setSecure(final boolean on) {
+            if (!isTrustedOrigin()) return;
             runOnUiThread(new Runnable() {
                 @Override public void run() {
                     if (on) {
@@ -419,24 +566,18 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public boolean hasBiometric() {
-            if (Build.VERSION.SDK_INT < 29) return false; // BiometricManager من API 29
+            if (!isTrustedOrigin() || Build.VERSION.SDK_INT < 29) return false;
             SharedPreferences sp =
-                    getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+                    getSharedPreferences(PREFS_SECURE, Context.MODE_PRIVATE);
             if (!sp.contains("pin_cipher")) return false;
-            BiometricManager bm = (BiometricManager)
-                    getSystemService(Context.BIOMETRIC_SERVICE);
-            return bm != null && bm.canAuthenticate()
-                    == BiometricManager.BIOMETRIC_SUCCESS;
+            return canStrongBiometric();
         }
 
-        // حفظ الرمز مشفرًا بعد فتح ناجح بالرمز في شاشة قفل الخزنة.
-        // المفتاح بيشترط مصادقة لكل استخدام، فالتشفير نفسه لازم يعدي
-        // على BiometricPrompt بـCryptoObject — التشفير المباشر كان
-        // بيرمي UserNotAuthenticatedException والرمز عمره ما اتحفظ.
         @JavascriptInterface
         public void enroll(final String pin) {
-            if (Build.VERSION.SDK_INT < 29 || pin == null
-                    || pin.length() < 8) return;
+            if (!isTrustedOrigin() || Build.VERSION.SDK_INT < 29
+                    || pin == null || pin.length() < 8) return;
+            if (!canStrongBiometric()) return;
             runOnUiThread(new Runnable() {
                 @Override public void run() { promptEnroll(pin); }
             });
@@ -444,22 +585,40 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public void clearBiometric() {
-            try {
-                getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-                        .edit().clear().apply();
-                KeyStore ks = KeyStore.getInstance("AndroidKeyStore");
-                ks.load(null);
-                if (ks.containsAlias(KEY_ALIAS)) ks.deleteEntry(KEY_ALIAS);
-            } catch (Exception ignored) { }
+            if (!isTrustedOrigin()) return;
+            wipeBiometricStore();
         }
 
         @JavascriptInterface
         public void biometricUnlock() {
-            if (Build.VERSION.SDK_INT < 29) return;
+            if (!isTrustedOrigin() || Build.VERSION.SDK_INT < 29) return;
             runOnUiThread(new Runnable() {
                 @Override public void run() { promptBiometric(); }
             });
         }
+    }
+
+    private void wipeBiometricStore() {
+        try {
+            getSharedPreferences(PREFS_SECURE, Context.MODE_PRIVATE)
+                    .edit().clear().apply();
+            KeyStore ks = KeyStore.getInstance("AndroidKeyStore");
+            ks.load(null);
+            if (ks.containsAlias(KEY_ALIAS)) ks.deleteEntry(KEY_ALIAS);
+        } catch (Exception ignored) { }
+    }
+
+    @SuppressWarnings("deprecation")
+    private boolean canStrongBiometric() {
+        if (Build.VERSION.SDK_INT < 29) return false;
+        BiometricManager bm = (BiometricManager)
+                getSystemService(Context.BIOMETRIC_SERVICE);
+        if (bm == null) return false;
+        if (Build.VERSION.SDK_INT >= 30) {
+            return bm.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG)
+                    == BiometricManager.BIOMETRIC_SUCCESS;
+        }
+        return bm.canAuthenticate() == BiometricManager.BIOMETRIC_SUCCESS;
     }
 
     private SecretKey vaultKey(boolean regenerate) throws Exception {
@@ -491,7 +650,6 @@ public class MainActivity extends Activity {
             try {
                 cipher.init(Cipher.ENCRYPT_MODE, vaultKey(false));
             } catch (Exception invalid) {
-                // مفتاح باطل (بصمة جديدة على الجهاز): ولّد غيره
                 cipher.init(Cipher.ENCRYPT_MODE, vaultKey(true));
             }
             final byte[] iv = cipher.getIV();
@@ -499,11 +657,9 @@ public class MainActivity extends Activity {
                     .setTitle("نبض الدهب")
                     .setSubtitle("فعّل فتح الخزنة ببصمتك")
                     .setNegativeButton("مش دلوقتي", getMainExecutor(),
-                            new android.content.DialogInterface
-                                    .OnClickListener() {
+                            new android.content.DialogInterface.OnClickListener() {
                                 @Override public void onClick(
-                                        android.content.DialogInterface d,
-                                        int which) { }
+                                        android.content.DialogInterface d, int which) { }
                             })
                     .build();
             prompt.authenticate(
@@ -514,20 +670,26 @@ public class MainActivity extends Activity {
                         public void onAuthenticationSucceeded(
                                 BiometricPrompt.AuthenticationResult result) {
                             try {
-                                Cipher c = result.getCryptoObject()
-                                        .getCipher();
+                                Cipher c = result.getCryptoObject().getCipher();
                                 byte[] ct = c.doFinal(pin.getBytes(
                                         StandardCharsets.UTF_8));
-                                getSharedPreferences(PREFS,
+                                getSharedPreferences(PREFS_SECURE,
                                         Context.MODE_PRIVATE).edit()
-                                        .putString("pin_iv", Base64
-                                                .encodeToString(iv,
-                                                        Base64.NO_WRAP))
-                                        .putString("pin_cipher", Base64
-                                                .encodeToString(ct,
-                                                        Base64.NO_WRAP))
+                                        .putString("pin_iv", Base64.encodeToString(
+                                                iv, Base64.NO_WRAP))
+                                        .putString("pin_cipher", Base64.encodeToString(
+                                                ct, Base64.NO_WRAP))
                                         .apply();
                             } catch (Exception ignored) { }
+                        }
+
+                        @Override
+                        public void onAuthenticationError(int errorCode,
+                                CharSequence errString) {
+                            if (errorCode != BiometricPrompt.BIOMETRIC_ERROR_USER_CANCELED
+                                    && errorCode != BiometricPrompt.BIOMETRIC_ERROR_CANCELED) {
+                                toast("تعذّر تفعيل البصمة: " + errString);
+                            }
                         }
                     });
         } catch (Exception ignored) { }
@@ -536,7 +698,7 @@ public class MainActivity extends Activity {
     private void promptBiometric() {
         try {
             SharedPreferences sp =
-                    getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+                    getSharedPreferences(PREFS_SECURE, Context.MODE_PRIVATE);
             String ivB64 = sp.getString("pin_iv", null);
             String ctB64 = sp.getString("pin_cipher", null);
             if (ivB64 == null || ctB64 == null) return;
@@ -544,19 +706,20 @@ public class MainActivity extends Activity {
             KeyStore ks = KeyStore.getInstance("AndroidKeyStore");
             ks.load(null);
             SecretKey key = (SecretKey) ks.getKey(KEY_ALIAS, null);
+            if (key == null) {
+                wipeBiometricStore();
+                return;
+            }
             Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
             cipher.init(Cipher.DECRYPT_MODE, key, new GCMParameterSpec(
                     128, Base64.decode(ivB64, Base64.NO_WRAP)));
             BiometricPrompt prompt = new BiometricPrompt.Builder(this)
                     .setTitle("نبض الدهب")
                     .setSubtitle("افتح خزنتك ببصمتك")
-                    .setNegativeButton("استخدم الرمز",
-                            getMainExecutor(),
-                            new android.content.DialogInterface
-                                    .OnClickListener() {
+                    .setNegativeButton("استخدم الرمز", getMainExecutor(),
+                            new android.content.DialogInterface.OnClickListener() {
                                 @Override public void onClick(
-                                        android.content.DialogInterface d,
-                                        int which) { }
+                                        android.content.DialogInterface d, int which) { }
                             })
                     .build();
             prompt.authenticate(
@@ -567,30 +730,41 @@ public class MainActivity extends Activity {
                         public void onAuthenticationSucceeded(
                                 BiometricPrompt.AuthenticationResult result) {
                             try {
-                                Cipher c = result.getCryptoObject()
-                                        .getCipher();
+                                Cipher c = result.getCryptoObject().getCipher();
                                 String pin = new String(c.doFinal(ct),
                                         StandardCharsets.UTF_8);
                                 String js = "window.__nabdFillPin && "
                                         + "window.__nabdFillPin("
-                                        + org.json.JSONObject.quote(pin)
-                                        + ");";
+                                        + org.json.JSONObject.quote(pin) + ");";
                                 webView.evaluateJavascript(js, null);
                             } catch (Exception ignored) { }
                         }
+
+                        @Override
+                        public void onAuthenticationError(int errorCode,
+                                CharSequence errString) {
+                            if (errorCode != BiometricPrompt.BIOMETRIC_ERROR_USER_CANCELED
+                                    && errorCode != BiometricPrompt.BIOMETRIC_ERROR_CANCELED) {
+                                toast("تعذّر التحقق بالبصمة — استخدم الرمز");
+                            }
+                        }
                     });
         } catch (Exception ignored) {
-            // بصمة جديدة أو مفتاح باطل: الرمز اليدوي يفضل شغال
-            getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-                    .edit().clear().apply();
+            wipeBiometricStore();
         }
     }
 
-    // سكربت صغير يربط الواجهة بجسر الأمان من غير ما يغير شكلها:
-    // الخزنة ظاهرة أو مقفولة = FLAG_SECURE، شاشة القفل = عرض البصمة،
-    // وفتح/تفعيل ناجح بالرمز = حفظه مشفرًا للبصمة بعد كده.
+    // سكربت ربط الواجهة بجسر الأمان والإشعارات:
+    // - Notification API عبر callbacks حقيقية بدون مهلة 1200ms مضلّلة
+    // - تسجيل البصمة فقط عند الضغط على زر الفتح والتأكد من دخول «خزنتي» الفعلية
+    // - حصر تعبئة الرمز داخل قسم «الخزنة مقفولة» فقط
+    // - مسح البصمة وإعدادات الفحص الخلفي عند إزالة القفل أو مسح بيانات التطبيق
     private static final String SECURE_SCRIPT =
             "(function(){if(window.__nabdSecure)return;"
+            + "var permWaiters=[];"
+            + "window.__nabdOnNotifPermission=function(st){"
+            + "var list=permWaiters.slice();permWaiters=[];"
+            + "for(var i=0;i<list.length;i++){try{list[i](st)}catch(e){}}};"
             + "try{if(!('Notification' in window)&&window.NabdNotify){"
             + "window.Notification=function(t,o){"
             + "var b=(o&&o.body)||'';var txt=(t+' '+b).toLowerCase();"
@@ -601,18 +775,32 @@ public class MainActivity extends Activity {
             + "Object.defineProperty(window.Notification,'permission',"
             + "{get:function(){return NabdNotify.permission()}});"
             + "window.Notification.requestPermission=function(){"
+            + "return new Promise(function(r){"
+            + "var done=false;var finish=function(st){if(done)return;done=true;r(st)};"
+            + "permWaiters.push(finish);"
             + "NabdNotify.requestPermission();"
-            + "return new Promise(function(r){setTimeout(function(){"
-            + "r(NabdNotify.permission())},1200)})}}catch(e){}"
+            + "setTimeout(function(){finish(NabdNotify.permission())},60000);"
+            + "})}}}catch(e){}"
             + "window.__nabdSecure=1;"
-            // تصنيف الإشعار لقناته + مزامنة التنبيهات والإعدادات للغلاف
-            // كل ٥ ثواني لو اتغيرت، وطلب إذن الإشعارات مرة واحدة أول
-            // ما يفعّل تنبيه سعر (التفعيل الأول)، مش عند فتح التطبيق.
-            + "var lastSync='';function nabdSync(){try{"
-            + "var a=localStorage.getItem('nabd-dahab:v1:alerts')||'[]';"
-            + "var st=localStorage.getItem('nabd-dahab:v1:settings')||'{}';"
-            + "var payload=JSON.stringify({alerts:JSON.parse(a),"
-            + "settings:JSON.parse(st)});"
+            + "var lastSync='',hadSecurity=!!localStorage.getItem('nabd-security:v1');"
+            + "var hadAlerts=!!localStorage.getItem('nabd-dahab:v1:alerts');"
+            + "var hadSettings=!!localStorage.getItem('nabd-dahab:v1:settings');"
+            + "function nabdSync(){try{"
+            + "var rawSec=localStorage.getItem('nabd-security:v1');"
+            + "var rawA=localStorage.getItem('nabd-dahab:v1:alerts');"
+            + "var rawSt=localStorage.getItem('nabd-dahab:v1:settings');"
+            + "if(hadSecurity&&!rawSec){try{NabdSecure.clearBiometric()}catch(e){}}"
+            + "hadSecurity=!!rawSec;"
+            + "if((hadAlerts||hadSettings)&&!rawA&&!rawSt){"
+            + "lastSync='';hadAlerts=false;hadSettings=false;"
+            + "try{NabdNotify.clearData()}catch(e){}"
+            + "return}"
+            + "hadAlerts=!!rawA;hadSettings=!!rawSt;"
+            + "var bodyTxt=document.body?document.body.textContent:'';"
+            + "if(bodyTxt.indexOf('اتشال القفل')>=0||bodyTxt.indexOf('Lock removed')>=0){"
+            + "try{NabdSecure.clearBiometric()}catch(e){}}"
+            + "var a=rawA||'[]';var st=rawSt||'{}';"
+            + "var payload=JSON.stringify({alerts:JSON.parse(a),settings:JSON.parse(st)});"
             + "if(payload!==lastSync){lastSync=payload;"
             + "NabdNotify.syncConfig(payload);"
             + "var list=JSON.parse(a);var any=false;"
@@ -625,51 +813,53 @@ public class MainActivity extends Activity {
             + "}catch(e){}}"
             + "nabdSync();setInterval(nabdSync,5000);"
             + "document.addEventListener('visibilitychange',nabdSync);"
-            + "var lastSecure=null,asked=false,"
-            + "pending=null;"
-            + "function sec(a,b){var els=document.querySelectorAll("
-            + "'section[aria-label=\\\"' + a + '\\\"],"
-            + "section[aria-label=\\\"' + b + '\\\"]');"
-            + "for(var i=0;i<els.length;i++)"
-            + "if(els[i].getClientRects().length)return true;"
-            + "return false}"
-            + "function locked(){return sec('الخزنة مقفولة','Vault locked')}"
-            + "function inVault(){return locked()||sec('خزنتي','My Vault')}"
+            + "var lastSecure=null,asked=false,pending=null;"
+            + "function getSec(a,b){var els=document.querySelectorAll("
+            + "'section[aria-label=\\\"'+a+'\\\"],section[aria-label=\\\"'+b+'\\\"]');"
+            + "for(var i=0;i<els.length;i++)if(els[i].getClientRects().length)return els[i];"
+            + "return null}"
+            + "function lockedEl(){return getSec('الخزنة مقفولة','Vault locked')}"
+            + "function vaultOpenEl(){return getSec('خزنتي','My Vault')}"
+            + "function locked(){return !!lockedEl()}"
+            + "function inVault(){return locked()||!!vaultOpenEl()}"
             + "window.__nabdFillPin=function(pin){"
-            + "var inp=document.querySelector('input[type=password]');"
-            + "if(!inp)return;"
+            + "var secEl=lockedEl();if(!secEl)return;"
+            + "var inp=secEl.querySelector('input[type=password]');if(!inp)return;"
             + "var setter=Object.getOwnPropertyDescriptor("
             + "window.HTMLInputElement.prototype,'value').set;"
             + "setter.call(inp,pin);"
             + "inp.dispatchEvent(new Event('input',{bubbles:true}));"
             + "inp.dispatchEvent(new Event('change',{bubbles:true}));"
-            + "var btns=document.querySelectorAll('button');"
+            + "var btns=secEl.querySelectorAll('button');"
             + "for(var i=0;i<btns.length;i++){var b=btns[i].innerText||'';"
-            + "if(b.indexOf('افتح')>=0||b.indexOf('Unlock')>=0){"
-            + "btns[i].click();break}}};"
-            + "document.addEventListener('click',function(){"
-            + "var secEl=document.querySelector("
-            + "'section[aria-label=\\\"الخزنة مقفولة\\\"],"
-            + "section[aria-label=\\\"Vault locked\\\"]');"
-            + "var inp=secEl?secEl.querySelector("
-            + "'input[type=password]'):null;"
-            + "if(inp&&inp.value&&inp.value.length>=8){pending=inp.value;"
+            + "if(b.indexOf('افتح')>=0||b.indexOf('Unlock')>=0){btns[i].click();break}}};"
+            + "document.addEventListener('click',function(ev){"
+            + "var btn=ev.target&&ev.target.closest?ev.target.closest('button'):null;"
+            + "if(!btn)return;"
+            + "var btxt=(btn.innerText||'').trim();"
+            + "var secEl=lockedEl();"
+            + "if(!secEl||!secEl.contains(btn))return;"
+            + "if(btxt.indexOf('افتح')<0&&btxt.indexOf('Unlock')<0)return;"
+            + "var inp=secEl.querySelector('input[type=password]');"
+            + "if(inp&&inp.value&&inp.value.length>=8){"
+            + "var cand=inp.value;pending=cand;"
             + "setTimeout(function(){"
+            + "if(pending!==cand)return;"
             + "var t=document.body?document.body.textContent:'';"
-            + "if(pending&&(!locked()"
-            + "||t.indexOf('اتفعّل قفل الخزنة')>=0)){"
-            + "try{NabdSecure.enroll(pending)}catch(e){}"
-            + "pending=null}},1600)}},true);"
+            + "var unlocked=!!vaultOpenEl()&&!locked();"
+            + "var enabled=t.indexOf('اتفعّل قفل الخزنة')>=0"
+            + "||t.indexOf('Vault lock and encryption enabled')>=0;"
+            + "if(unlocked||enabled){try{NabdSecure.enroll(cand)}catch(e){}}"
+            + "pending=null},1600)}},true);"
             + "setInterval(function(){var v=inVault();"
             + "if(v!==lastSecure){lastSecure=v;"
             + "try{NabdSecure.setSecure(v)}catch(e){}}"
             + "if(locked()){if(!asked){asked=true;"
-            + "try{if(NabdSecure.hasBiometric())"
-            + "NabdSecure.biometricUnlock()}catch(e){}}}"
+            + "try{if(NabdSecure.hasBiometric())NabdSecure.biometricUnlock()}catch(e){}}}"
             + "else asked=false},500);})();";
 
-
     @Override
+    @SuppressWarnings("deprecation")
     public void onBackPressed() {
         if (webView != null && webView.canGoBack()) {
             webView.goBack();
@@ -686,19 +876,28 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onPause() {
-        if (webView != null) { webView.onPause(); webView.pauseTimers(); }
+        if (webView != null) webView.onPause();
         super.onPause();
     }
 
     @Override
     protected void onDestroy() {
-        if (webView != null) { webView.destroy(); webView = null; }
+        if (Build.VERSION.SDK_INT >= 33 && backCallback != null) {
+            try {
+                getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(backCallback);
+            } catch (Exception ignored) { }
+            backCallback = null;
+        }
+        if (webView != null) {
+            webView.destroy();
+            webView = null;
+        }
         super.onDestroy();
     }
 
     @Override
     protected void onResume() {
         super.onResume();
-        if (webView != null) { webView.onResume(); webView.resumeTimers(); }
+        if (webView != null) webView.onResume();
     }
 }
