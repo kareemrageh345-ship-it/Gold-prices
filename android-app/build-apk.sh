@@ -30,10 +30,10 @@ else
   exit 1
 fi
 
-BT="$SDK/build-tools/35.0.0"
-ANDROID_JAR="$SDK/platforms/android-35/android.jar"
+BT="$SDK/build-tools/36.0.0"
+ANDROID_JAR="$SDK/platforms/android-36/android.jar"
 if [ ! -x "$BT/aapt2" ] || [ ! -f "$ANDROID_JAR" ]; then
-  echo "مطلوب build-tools;35.0.0 وplatforms;android-35 داخل $SDK" >&2
+  echo "مطلوب build-tools;36.0.0 وplatforms;android-36 داخل $SDK" >&2
   exit 1
 fi
 
