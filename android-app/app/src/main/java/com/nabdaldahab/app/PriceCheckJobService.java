@@ -37,7 +37,7 @@ public class PriceCheckJobService extends JobService {
 
     static final int JOB_ID = 7101;
     private static final String PREFS = "nabd_notify";
-    private static final String USER_AGENT = "NabdAlDahab/1.8.1 (Android)";
+    private static final String USER_AGENT = "NabdAlDahab/1.8.2 (Android)";
     private static final long DALEELAK_MAX_AGE_MS = 345_600_000L; // 4 days (matches web app)
     private static final long DALEELAK_MAX_FUTURE_MS = 3_600_000L; // 1 hour
 

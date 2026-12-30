@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- غامق فحمي: نفس أرضية أيقونة «نبض الدهب» النهائية (قلب دهبي ونبض أحمر واسم دهبي) -->
-    <color name="icon_ground">#252117</color>
+    <color name="icon_ground">#14151B</color>
     <color name="app_sheet">#F7F3EA</color>
 </resources>

@@ -19,6 +19,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.CancellationSignal;
 import android.os.Environment;
+import android.os.Message;
 import android.provider.MediaStore;
 import android.security.keystore.KeyGenParameterSpec;
 import android.security.keystore.KeyProperties;
@@ -147,6 +148,7 @@ public class MainActivity extends Activity {
         s.setLoadWithOverviewMode(true);
         s.setUseWideViewPort(true);
         s.setSupportZoom(false);
+        s.setSupportMultipleWindows(true); // روابط _blank (الدعم/الأخبار) تطلع بره بدل ما تتبلع
         s.setCacheMode(WebSettings.LOAD_DEFAULT);
     }
 
@@ -340,18 +342,45 @@ public class MainActivity extends Activity {
                 WebView view, WebResourceRequest request) {
             Uri uri = request.getUrl();
             if (ASSET_HOST.equals(uri.getHost())) return false;
-            String scheme = uri.getScheme();
-            if ("mailto".equals(scheme) || "tel".equals(scheme)) {
-                try {
-                    startActivity(new Intent(Intent.ACTION_VIEW, uri));
-                } catch (Exception ignored) { }
-                return true;
-            }
-            if (!"https".equals(scheme) && !"http".equals(scheme)) return true;
+            openExternal(uri);
+            return true;
+        }
+    }
+
+    // الروابط الخارجية تفتح في تطبيق الجهاز: الدعم mailto يفتح تطبيق
+    // الإيميل على طول برسالة جاهزة (موضوع/نص من الرابط نفسه)،
+    // والأخبار https في المتصفح. WebView ما بيبلعش أي رابط خارجي.
+    void openExternal(Uri uri) {
+        if (uri == null) return;
+        String scheme = uri.getScheme();
+        if ("mailto".equals(scheme)) {
+            String addr = uri.getSchemeSpecificPart();
+            int q = addr == null ? -1 : addr.indexOf('?');
+            if (q >= 0) addr = addr.substring(0, q);
+            Intent mail = new Intent(Intent.ACTION_SENDTO,
+                    Uri.parse("mailto:" + (addr == null ? "" : addr)));
+            String subject = uri.getQueryParameter("subject");
+            String body = uri.getQueryParameter("body");
+            if (subject != null) mail.putExtra(Intent.EXTRA_SUBJECT, subject);
+            if (body != null) mail.putExtra(Intent.EXTRA_TEXT, body);
+            try {
+                startActivity(mail);
+                return;
+            } catch (Exception ignored) { }
+            try {
+                startActivity(new Intent(Intent.ACTION_VIEW, uri));
+                return;
+            } catch (Exception ignored) { }
+            Toast.makeText(this,
+                    "ابعت لنا على servicecustomers142@gmail.com",
+                    Toast.LENGTH_LONG).show();
+            return;
+        }
+        if ("tel".equals(scheme) || "https".equals(scheme)
+                || "http".equals(scheme)) {
             try {
                 startActivity(new Intent(Intent.ACTION_VIEW, uri));
             } catch (Exception ignored) { }
-            return true;
         }
     }
 
@@ -377,6 +406,27 @@ public class MainActivity extends Activity {
 
     // منتقي ملفات النظام: صورة إيصال الخزنة واستيراد النسخة الاحتياطية
     private class Chrome extends WebChromeClient {
+        // target=_blank: نافذة مؤقتة تلتقط الرابط وتطلّعه لتطبيق خارجي
+        // (إيميل/متصفح) بدل ما الضغطة تروح في الهوا.
+        @Override
+        public boolean onCreateWindow(WebView view, boolean isDialog,
+                boolean isUserGesture, Message resultMsg) {
+            WebView temp = new WebView(view.getContext());
+            temp.setWebViewClient(new WebViewClient() {
+                @Override
+                public boolean shouldOverrideUrlLoading(
+                        WebView v, WebResourceRequest request) {
+                    openExternal(request.getUrl());
+                    return true;
+                }
+            });
+            WebView.WebViewTransport transport =
+                    (WebView.WebViewTransport) resultMsg.obj;
+            transport.setWebView(temp);
+            resultMsg.sendToTarget();
+            return true;
+        }
+
         @Override
         public boolean onShowFileChooser(WebView view,
                 ValueCallback<Uri[]> callback,
