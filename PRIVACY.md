@@ -1,6 +1,6 @@
 # سياسة خصوصية «نبض الدهب»
 
-آخر تحديث: ديسمبر 2026 (إصدار 1.8.3)
+آخر تحديث: ديسمبر 2026 (إصدار 1.8.4)
 
 - التطبيق لا يطلب حسابًا ولا اسمًا ولا بريدًا ولا رقم هاتف.
 - لا إعلانات ولا تتبع ولا تحليلات استخدام.
@@ -23,7 +23,7 @@
 
 # Nabd Al-Dahab Privacy Policy
 
-Last updated: December 2026 (v1.8.3)
+Last updated: December 2026 (v1.8.4)
 
 - No account, name, email or phone number is requested.
 - No ads, no tracking, no usage analytics.
