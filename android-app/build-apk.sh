@@ -99,7 +99,7 @@ if [ ! -f "$KEYSTORE" ]; then
   chmod 600 "$KEYSTORE"
 fi
 PASS="$(cat "$SIGN_DIR/keystore.pass")"
-"$BT/apksigner" sign --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true --ks "$KEYSTORE" --ks-key-alias nabd-release \
+"$BT/apksigner" sign --v1-signing-enabled false --v2-signing-enabled true --v3-signing-enabled true --ks "$KEYSTORE" --ks-key-alias nabd-release \
   --ks-pass "pass:$PASS" --key-pass "pass:$PASS" \
   --out "$APK_OUT" "$OUT/aligned.apk"
 "$BT/apksigner" verify --verbose "$APK_OUT"

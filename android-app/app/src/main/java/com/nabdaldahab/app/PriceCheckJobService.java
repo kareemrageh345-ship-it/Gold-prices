@@ -37,7 +37,7 @@ public class PriceCheckJobService extends JobService {
 
     static final int JOB_ID = 7101;
     private static final String PREFS = "nabd_notify";
-    private static final String USER_AGENT = "NabdAlDahab/1.8.2 (Android)";
+    private static final String USER_AGENT = "NabdAlDahab/1.8.6 (Android)";
     private static final long DALEELAK_MAX_AGE_MS = 345_600_000L; // 4 days (matches web app)
     private static final long DALEELAK_MAX_FUTURE_MS = 3_600_000L; // 1 hour
 
@@ -355,7 +355,7 @@ public class PriceCheckJobService extends JobService {
 
     static String fmt(double v, boolean integer, boolean arabic) {
         NumberFormat nf = NumberFormat.getInstance(
-                arabic ? new Locale("ar", "EG") : Locale.US);
+                arabic ? Locale.forLanguageTag("ar-EG") : Locale.US);
         nf.setMaximumFractionDigits(integer ? 0 : 2);
         nf.setMinimumFractionDigits(integer ? 0 : 2);
         return nf.format(v);

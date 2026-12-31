@@ -214,7 +214,6 @@ public class MainActivity extends Activity {
             if (!isTrustedOrigin()) return;
             String ch = NotifyHelper.channelFor(channel);
             int id = NotifyHelper.CH_MOVE.equals(ch) ? NotifyHelper.ID_MOVE
-                    : NotifyHelper.CH_NEWS.equals(ch) ? NotifyHelper.ID_NEWS
                     : NotifyHelper.alertNotifId(title);
             boolean[] prefs = readSoundVibPrefs();
             NotifyHelper.show(MainActivity.this, ch, id, title, body,
@@ -411,12 +410,19 @@ public class MainActivity extends Activity {
         @Override
         public boolean onCreateWindow(WebView view, boolean isDialog,
                 boolean isUserGesture, Message resultMsg) {
-            WebView temp = new WebView(view.getContext());
+            if (!isUserGesture || resultMsg == null
+                    || !(resultMsg.obj instanceof WebView.WebViewTransport)) {
+                return false;
+            }
+            final WebView temp = new WebView(view.getContext());
             temp.setWebViewClient(new WebViewClient() {
                 @Override
                 public boolean shouldOverrideUrlLoading(
                         WebView v, WebResourceRequest request) {
                     openExternal(request.getUrl());
+                    v.post(new Runnable() {
+                        @Override public void run() { temp.destroy(); }
+                    });
                     return true;
                 }
             });
@@ -626,7 +632,7 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void enroll(final String pin) {
             if (!isTrustedOrigin() || Build.VERSION.SDK_INT < 29
-                    || pin == null || pin.length() < 8) return;
+                    || pin == null || pin.length() < 4) return;
             if (!canStrongBiometric()) return;
             runOnUiThread(new Runnable() {
                 @Override public void run() { promptEnroll(pin); }
@@ -819,8 +825,7 @@ public class MainActivity extends Activity {
             + "window.Notification=function(t,o){"
             + "var b=(o&&o.body)||'';var txt=(t+' '+b).toLowerCase();"
             + "var ch='price';"
-            + "if(/خبر|أخبار|news|headline/.test(txt))ch='news';"
-            + "else if(/حركة كبيرة|big move|اتحركت|moved/.test(txt))ch='move';"
+            + "if(/حركة كبيرة|big move|اتحركت|moved/.test(txt))ch='move';"
             + "NabdNotify.showChannel(t,b,ch)};"
             + "Object.defineProperty(window.Notification,'permission',"
             + "{get:function(){return NabdNotify.permission()}});"
@@ -832,15 +837,18 @@ public class MainActivity extends Activity {
             + "setTimeout(function(){finish(NabdNotify.permission())},60000);"
             + "})}}}catch(e){}"
             + "window.__nabdSecure=1;"
-            + "var lastSync='',hadSecurity=!!localStorage.getItem('nabd-security:v1');"
+            + "function hasPinHash(raw){try{var o=JSON.parse(raw||'null');"
+            + "return !!(o&&o.pinHash)}catch(e){return false}}"
+            + "var lastSync='',hadSecurity=hasPinHash(localStorage.getItem('nabd-security:v1'));"
             + "var hadAlerts=!!localStorage.getItem('nabd-dahab:v1:alerts');"
             + "var hadSettings=!!localStorage.getItem('nabd-dahab:v1:settings');"
             + "function nabdSync(){try{"
             + "var rawSec=localStorage.getItem('nabd-security:v1');"
             + "var rawA=localStorage.getItem('nabd-dahab:v1:alerts');"
             + "var rawSt=localStorage.getItem('nabd-dahab:v1:settings');"
-            + "if(hadSecurity&&!rawSec){try{NabdSecure.clearBiometric()}catch(e){}}"
-            + "hadSecurity=!!rawSec;"
+            + "var hasPin=hasPinHash(rawSec);"
+            + "if(hadSecurity&&!hasPin){try{NabdSecure.clearBiometric()}catch(e){}}"
+            + "hadSecurity=hasPin;"
             + "if((hadAlerts||hadSettings)&&!rawA&&!rawSt){"
             + "lastSync='';hadAlerts=false;hadSettings=false;"
             + "try{NabdNotify.clearData()}catch(e){}"
@@ -891,7 +899,7 @@ public class MainActivity extends Activity {
             + "if(!secEl||!secEl.contains(btn))return;"
             + "if(btxt.indexOf('افتح')<0&&btxt.indexOf('Unlock')<0)return;"
             + "var inp=secEl.querySelector('input[type=password]');"
-            + "if(inp&&inp.value&&inp.value.length>=8){"
+            + "if(inp&&inp.value&&inp.value.length>=4){"
             + "var cand=inp.value;pending=cand;"
             + "setTimeout(function(){"
             + "if(pending!==cand)return;"
@@ -901,12 +909,20 @@ public class MainActivity extends Activity {
             + "||t.indexOf('Vault lock and encryption enabled')>=0;"
             + "if(unlocked||enabled){try{NabdSecure.enroll(cand)}catch(e){}}"
             + "pending=null},1600)}},true);"
-            + "setInterval(function(){var v=inVault();"
+            + "function checkSecure(){var v=inVault();"
             + "if(v!==lastSecure){lastSecure=v;"
             + "try{NabdSecure.setSecure(v)}catch(e){}}"
             + "if(locked()){if(!asked){asked=true;"
             + "try{if(NabdSecure.hasBiometric())NabdSecure.biometricUnlock()}catch(e){}}}"
-            + "else asked=false},500);})();";
+            + "else asked=false}"
+            + "var secureTimer=null;"
+            + "function scheduleSecure(){if(secureTimer)return;"
+            + "secureTimer=setTimeout(function(){secureTimer=null;checkSecure()},30)}"
+            + "try{new MutationObserver(scheduleSecure).observe("
+            + "document.documentElement,{childList:true,subtree:true,"
+            + "attributes:true,attributeFilter:['aria-label','hidden','style','class']})"
+            + "}catch(e){}"
+            + "checkSecure();setInterval(checkSecure,500);})();";
 
     @Override
     @SuppressWarnings("deprecation")

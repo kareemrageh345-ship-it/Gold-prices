@@ -1,6 +1,6 @@
 package com.nabdaldahab.app;
 
-// إشعارات «نبض الدهب» برّه التطبيق: ٣ قنوات رئيسية (سعر / حركة كبيرة / أخبار)
+// إشعارات «نبض الدهب» برّه التطبيق: قناتان فقط (سعر / حركة كبيرة)
 // مع احترام خيارات المستخدم للصوت والاهتزاز على أندرويد 8+ (Android 8–15)
 // عبر قنوات هادئة تُنشأ فقط عند الحاجة، وحساب معرّفات غير متصادمة.
 
@@ -22,9 +22,7 @@ public final class NotifyHelper {
 
     public static final String CH_PRICE = "nabd_price";
     public static final String CH_MOVE = "nabd_big_move";
-    public static final String CH_NEWS = "nabd_news";
     public static final int ID_MOVE = 2001;
-    public static final int ID_NEWS = 3001;
     private static final int ALERT_ID_BASE = 10000;
     private static final int ALERT_ID_SPAN = 80000;
     private static final int GOLD = 0xFFC9A227;
@@ -35,11 +33,10 @@ public final class NotifyHelper {
 
     public static String channelFor(String key) {
         if ("move".equals(key) || CH_MOVE.equals(key)) return CH_MOVE;
-        if ("news".equals(key) || CH_NEWS.equals(key)) return CH_NEWS;
         return CH_PRICE;
     }
 
-    /** معرّف إشعار ثابت وغير سالب لا يتصادم أبدًا مع ID_MOVE أو ID_NEWS. */
+    /** معرّف إشعار ثابت وغير سالب لا يتصادم أبدًا مع ID_MOVE. */
     public static int alertNotifId(String key) {
         if (key == null || key.isEmpty()) return ALERT_ID_BASE;
         int hash = key.hashCode() & 0x7FFFFFFF;
@@ -58,10 +55,14 @@ public final class NotifyHelper {
         if (nm == null) return;
         ensureChannel(nm, CH_PRICE, true, true);
         ensureChannel(nm, CH_MOVE, true, true);
-        ensureChannel(nm, CH_NEWS, true, true);
-        // القناة القديمة الموحدة: تتشال عشان ما تفضلش مكررة في الإعدادات
-        try { nm.deleteNotificationChannel("nabd_alerts"); }
-        catch (Exception ignored) { }
+        // قناة الأخبار والقناة القديمة الموحدة اتشالوا: قناتان فقط
+        // (السعر والحركة الكبيرة)، فامسح أي بقايا من إصدارات سابقة.
+        String[] removed = {"nabd_news", "nabd_news_silent",
+                "nabd_news_vibe", "nabd_news_novibe", "nabd_alerts"};
+        for (String id : removed) {
+            try { nm.deleteNotificationChannel(id); }
+            catch (Exception ignored) { }
+        }
     }
 
     private static String effectiveChannelId(String base, boolean sound, boolean vibration) {
@@ -88,13 +89,6 @@ public final class NotifyHelper {
                     ? NotificationManager.IMPORTANCE_HIGH
                     : NotificationManager.IMPORTANCE_LOW;
             pattern = new long[]{0, 260, 110, 260, 110, 260};
-        } else if (CH_NEWS.equals(base)) {
-            name = "أخبار الذهب";
-            desc = "أهم أخبار الذهب المؤثرة على السعر";
-            importance = (sound || vibration)
-                    ? NotificationManager.IMPORTANCE_DEFAULT
-                    : NotificationManager.IMPORTANCE_LOW;
-            pattern = new long[]{0, 140};
         } else {
             name = "تنبيهات السعر";
             desc = "وصول الذهب للحد اللي حددته";
@@ -196,9 +190,7 @@ public final class NotifyHelper {
         if (sound) defaults |= Notification.DEFAULT_SOUND;
         if (vibration) defaults |= Notification.DEFAULT_VIBRATE;
         nb.setDefaults(defaults);
-        nb.setPriority(CH_NEWS.equals(baseCh)
-                ? Notification.PRIORITY_DEFAULT
-                : Notification.PRIORITY_HIGH);
+        nb.setPriority(Notification.PRIORITY_HIGH);
         return nb;
     }
 
